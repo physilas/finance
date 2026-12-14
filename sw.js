@@ -1,5 +1,5 @@
 const PREFIX = `kapital-${self.registration.scope}-`;
-const CACHE = PREFIX + 'v1';
+const CACHE = PREFIX + 'v3';
 const FILES = ['./', './index.html', './style.css', './app.js', './engine.js', './manifest.webmanifest', './icons/icon.svg', './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png'];
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(FILES)));

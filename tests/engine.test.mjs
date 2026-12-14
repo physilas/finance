@@ -1,7 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createGame, advanceHours, catchUp, equity, wealth, available, bankStats, insuranceStats, transfer, buyAsset, sellAsset, quotes, assetValue, setPolicy, validateSave, HOUR_MS, MAX_OFFLINE_MS } from '../engine.js';
+import { createGame as newGame, foundCompany, advanceHours, catchUp, equity, wealth, available, bankStats, insuranceStats, transfer, buyAsset, sellAsset, quotes, assetValue, setPolicy, validateSave, expectedReturn, stressTest, HOUR_MS, MAX_OFFLINE_MS } from '../engine.js';
 const near = (a, b, tol = .01) => assert.ok(Math.abs(a - b) < tol, `${a} ≠ ${b}`);
+// A mature group fixture exercises large portfolios as well as the new small start.
+function createGame(...args) {
+  const s = newGame(...args);
+  for (const id of ['private', 'holding', 'bank', 'insurance']) s.entities[id].founded = true;
+  [s.entities.private.cash, s.entities.holding.cash, s.entities.bank.cash, s.entities.insurance.cash] = [600000, 1400000, 3800000, 2200000];
+  s.bank.deposits = 8000000; s.bank.clients = 1600; s.bank.policy.marketing = 6000;
+  s.bank.loans = [{ amount: 6600000, rate: .068, pd: .022, weight: .75, remaining: 84 * 720, vintage: -1 }];
+  s.insurance.clients = [1800, 1000, 100]; s.insurance.reserves = 600000; s.insurance.policy.marketing = 4000;
+  s.salary = 2000; s.jobIncome = 0; s.history = [{ month: 0, wealth: 6000000 }];
+  return s;
+}
 
 test('opening balance sheets exclude customer money and avoid double counting', () => {
   const s = createGame(0);
@@ -51,10 +62,11 @@ test('bond prices fall when market yields rise', () => {
 });
 test('maturity redeems principal and removes the position', () => {
   const s = createGame(0), a = buyAsset(s, 'holding', 'bund', 100000);
-  a.remaining = 1; const before = s.entities.holding.cash;
-  advanceHours(s, 1);
+  a.remaining = 1;
+  const control = structuredClone(s); control.entities.holding.assets = [];
+  advanceHours(s, 1); advanceHours(control, 1);
   assert.equal(s.entities.holding.assets.length, 0);
-  near(s.entities.holding.cash - before, 100000 + 100000 * a.coupon / 8640 - 2600 / 720);
+  near(s.entities.holding.cash - control.entities.holding.cash, 100000 + 100000 * a.coupon / 8640);
 });
 test('new lending does not reprice existing fixed-rate loans', () => {
   const s = createGame(0), rate = s.bank.loans[0].rate;
@@ -97,4 +109,47 @@ test('multiple economic paths remain finite and valid over a game year', () => {
     const s = createGame(0, seed); advanceHours(s, 8640); validateSave(s);
     assert.ok(Number.isFinite(wealth(s))); assert.ok(bankStats(s).loans >= 0); assert.ok(insuranceStats(s).scr > 0);
   }
+});
+test('model returns account for expected defaults, fees and project capital consumption', () => {
+  const s = createGame(0), offers = quotes(s);
+  for (const q of offers) assert.ok(Number.isFinite(expectedReturn(s, q)));
+  const safe = offers.find(q => q.id === 'bund'), risky = offers.find(q => q.id === 'nova'), solar = offers.find(q => q.id === 'solar');
+  assert.ok(expectedReturn(s, safe) < safe.yield);
+  assert.ok(expectedReturn(s, risky) < risky.yield - .01);
+  assert.ok(expectedReturn(s, solar) < solar.yield);
+});
+test('stress testing reduces capital and never changes the actual save', () => {
+  const s = createGame(0), before = structuredClone(s), result = stressTest(s);
+  assert.ok(result.delta < 0); assert.ok(result.bank.capitalRatio < bankStats(s).capitalRatio);
+  assert.ok(result.insurance.solvency < insuranceStats(s).solvency); assert.deepEqual(s, before);
+});
+test('new players start small without pre-existing companies', () => {
+  const s = newGame(0); near(wealth(s), 25000);
+  for (const id of ['holding', 'bank', 'insurance']) { assert.equal(s.entities[id].founded, false); near(equity(s, id), 0); }
+  advanceHours(s, 720); near(s.entities.private.cash, 25675);
+  for (const id of ['holding', 'bank', 'insurance']) { assert.equal(s.entities[id].closed, false); near(equity(s, id), 0); }
+  validateSave(s);
+});
+test('founding and capitalizing a small bank conserves money after formation fees', () => {
+  const s = newGame(0);
+  assert.throws(() => foundCompany(s, 'bank'));
+  assert.throws(() => transfer(s, 'private', 'holding', 20000));
+  foundCompany(s, 'holding'); near(wealth(s), 24500);
+  transfer(s, 'private', 'holding', 20000); advanceHours(s, 1);
+  near(s.entities.holding.cash, 20000); // An empty holding has no operating overhead.
+  const before = wealth(s); foundCompany(s, 'bank'); near(wealth(s), before);
+  near(equity(s, 'bank'), 20000); assert.equal(s.bank.clients, 18);
+  assert.throws(() => foundCompany(s, 'bank')); validateSave(s);
+});
+test('small insurance starts with adequate capital and operates over time', () => {
+  const s = newGame(0); foundCompany(s, 'holding'); transfer(s, 'private', 'holding', 10000); foundCompany(s, 'insurance');
+  near(wealth(s), 24500); assert.ok(insuranceStats(s).solvency >= 1.5);
+  advanceHours(s, 8640); validateSave(s); assert.ok(Number.isFinite(wealth(s)));
+});
+test('old saves migrate without deleting progress or adding job income', () => {
+  const s = createGame(0); s.version = 1; delete s.jobIncome;
+  for (const e of Object.values(s.entities)) delete e.founded;
+  const migrated = validateSave(s);
+  assert.equal(migrated.version, 2); assert.equal(migrated.jobIncome, 0); near(wealth(migrated), 6000000);
+  assert.ok(Object.values(migrated.entities).every(e => e.founded));
 });

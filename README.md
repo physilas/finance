@@ -11,7 +11,18 @@ GitHub Pages: **https://physilas.github.io/finance/**
 3. Die installierte App einmal **online öffnen**. In den Einstellungen muss **Offline bereit** erscheinen.
 4. Danach ohne Internet spielen. Vor dem Flug am besten kurz im Flugmodus erneut öffnen.
 
-Der Rahmen ist auf den Bildschirm fixiert. Zoom ist deaktiviert, nur der Inhalt scrollt. Spielstände werden automatisch lokal gespeichert. Safari und die installierte Web-App können getrennte Speicher haben: Zum Wechseln Backup exportieren/importieren. Das Löschen von Website-Daten kann den Spielstand entfernen.
+Der Rahmen ist auf den Bildschirm fixiert. Zoom ist deaktiviert, nur der Inhalt scrollt. Automatische Speicherung plus drei manuelle Speicherplätze mit Laden und Datei-Export stehen in den Einstellungen zur Verfügung. Manuelle Speicherplätze bleiben bei einem neuen Spiel erhalten. Beim Laden wird Offline-Fortschritt seit dem Speicherzeitpunkt berechnet. Safari und die installierte Web-App können getrennte Speicher haben: Zum Wechseln Backup exportieren/importieren. Das Löschen von Website-Daten kann alle Spielstände entfernen.
+
+## Klein anfangen
+
+Du beginnst mit **25.000 € Privatvermögen und keinen Unternehmen**. Dein Job liefert 2.400 €/Spielmonat. Nach 1.500 € Lebenshaltung und fiktiver Einkommensteuer bleiben zunächst 675 €/Monat.
+
+1. Holding für 500 € gründen.
+2. Privatkapital in die Holding einzahlen.
+3. Eine kleine Bank mit 20.000 € Eigenkapital oder Versicherung mit 10.000 € starten. Das Kapital wird übertragen und bleibt in deiner Gruppe.
+4. Gewinne reinvestieren, eine zweite Firma aufbauen und später größere Anlagen kaufen.
+
+Die Startbank hat 18 Konten, 90.000 € Einlagen und 70.000 € Kredite. Die Versicherung beginnt mit 21 Verträgen. Fixkosten und Marketingmöglichkeiten wachsen mit der Betriebsgröße. Die Gründungsgrenzen sind Spielregeln. Bestehende Spielstände der ersten Version werden erhalten; für den kleinen Einstieg **Einstellungen → Neues Spiel** wählen.
 
 ## Tempo
 
@@ -21,14 +32,15 @@ Beim Öffnen wird dieselbe deterministische Simulation stundenweise nachgeholt, 
 
 ## Simulation
 
-- **Getrennte Bilanzen:** 0,6 Mio. € privat, 1,4 Mio. € Holding, 2,4 Mio. € Bank, 1,6 Mio. € Versicherung. Beteiligungen werden im Gesamtvermögen einmal gezählt. Kundeneinlagen und Schadenreserven sind Verbindlichkeiten.
+- **Getrennte Bilanzen:** Privatvermögen, eigenes Holdingvermögen und zwei separat zu gründende Unternehmen. Beteiligungen werden im Gesamtvermögen einmal gezählt. Kundeneinlagen und Schadenreserven sind Verbindlichkeiten.
 - **Bank:** Einlagenwettbewerb, Kontogebühren, Zinskosten, Marketing, Kreditnachfrage, feste Kreditjahrgänge mit Tilgung, ratingabhängiges Risiko, Kapitalbindung, Notfallrefinanzierung. Neue Einstellungen ändern bestehende Kredite nicht.
 - **Versicherung:** Kfz, Wohnen, Gewerbe; Poisson-Schadenhäufigkeit, lognormalverteilte Schadenhöhen, korrelierte Katastrophen, inflationäre Schadenkosten, zeitversetzte Abwicklung, Quotenrückversicherung, risikobasierter Kapitalbedarf und Nachfrage mit Marktsättigung.
 - **Anleihen:** Fünf fiktive Emittenten, drei fiktive Ratingagenturen, laufende Kupons, Barwertbewertung, Zinsrisiko, bonitätsabhängige Ausfälle mit 40 % Recovery und Rückzahlung bei Fälligkeit. Emittentenausfälle betreffen sämtliche gehaltenen Positionen desselben Emittenten. Der Markt bildet danach neue Emissionen ab.
 - **Immobilien:** Wohnhaus und Gewerbehalle mit Leerstand, laufenden Mieten, Instandhaltung, Marktwertänderungen und Transaktionskosten.
 - **Projekte:** Bauphase, Verzögerungen, Mehrkosten, konjunkturabhängige Erträge, sinkender Restwert, begrenzte Laufzeit und 20 % Endauszahlung.
 - **Makroökonomie:** Gemeinsame Zins-, Inflations-, Wachstums-, Immobilien- und Kreditstresszyklen. Monatsabschlüsse trennen Erträge von Einlagen, Tilgungen und Reserveauszahlungen.
-- **Spielsteuern:** 24 % Unternehmenssteuer, 25 % private Einkommensteuer, Verlustvorträge, 2 % Konzern-Dividendensteuer, 25 % Ausschüttungssteuer an privat. Privatverbrauch 1.500 €/Monat, Holdingkosten 600 € plus 2.000 € Gehalt an den Inhaber. Bewusst fiktive, vereinfachte Regeln.
+- **Analyse:** Renditevergleich über annualisierte interne Zinsfüße mit Kaufkosten, erwarteten Anleiheausfällen und Projekt-Restwerten. Ein Stresstest zeigt Kapital und Solvenz nach einem gemeinsamen Zins-, Immobilien-, Kredit- und Großschadenschock, ohne den Spielstand zu verändern.
+- **Spielsteuern:** 24 % Unternehmenssteuer, 25 % private Einkommensteuer, Verlustvorträge, 2 % Konzern-Dividendensteuer, 25 % Ausschüttungssteuer an privat. Privatverbrauch 1.500 €/Monat, Job 2.400 €/Monat, Holdingkosten bei aktivem Geschäft 25 bis 600 €/Monat je nach Größe. Bewusst fiktive, vereinfachte Regeln.
 
 Kein automatischer Kapitaltransfer oder Rettung durch die Holding. Zahlungsunfähigkeit oder negatives Eigenkapital kann zur Abwicklung einer Tochter führen. Bedienhinweise und Modellbeschreibung stehen im Spiel in den Einstellungen.
 
