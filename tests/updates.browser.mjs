@@ -1,0 +1,118 @@
+// Optional integration test: PLAYWRIGHT_MODULE and CHROME_PATH can select a local installation.
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import { readFile } from 'node:fs/promises';
+import { resolve, extname, sep } from 'node:path';
+
+const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
+const root = resolve(import.meta.dirname, '..');
+let release = 1, brokenRelease = false, checks = 0;
+const server = http.createServer(async (req, res) => {
+  try {
+    const url = new URL(req.url, 'http://localhost');
+    if (!url.pathname.startsWith('/finance/')) { res.writeHead(404); return res.end(); }
+    const pathname = url.pathname.slice('/finance'.length);
+    const file = resolve(root, '.' + pathname + (pathname.endsWith('/') ? 'index.html' : ''));
+    if (!file.startsWith(root + sep)) throw new Error('Invalid path');
+    if (brokenRelease && pathname === '/app.js') { res.writeHead(503); return res.end('Simulated incomplete deployment'); }
+    let data = await readFile(file);
+    if (pathname === '/sw.js') {
+      checks++;
+      data = data.toString().replace(/const CACHE = PREFIX \+ '[^']+';/, `const CACHE = PREFIX + 'test-${release}';`);
+    }
+    if (pathname === '/app.js') data = data.toString().replace(/KAPITAL · v[\d.]+ ·/, `KAPITAL · test-${release} ·`);
+    const type = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.webmanifest': 'application/manifest+json' }[extname(file)];
+    // Long asset caching proves that the new worker really fetches fresh app files.
+    res.writeHead(200, { 'Content-Type': type || 'application/octet-stream', 'Cache-Control': pathname === '/sw.js' ? 'no-cache' : 'public,max-age=3600' });
+    res.end(data);
+  } catch { res.writeHead(404); res.end(); }
+});
+await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+const address = `http://127.0.0.1:${server.address().port}/finance/`;
+let browser;
+try {
+  browser = await chromium.launch({ headless: true, ...(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : {}) });
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  context.setDefaultTimeout(15000);
+  let page = await context.newPage();
+  const errors = [];
+  const observe = p => p.on('pageerror', e => errors.push(e.message));
+  observe(page);
+  const settings = () => page.locator('header [data-action="settings"]').click();
+  const close = () => page.locator('dialog [data-action="close"]').click();
+  const status = async text => {
+    try { await page.waitForFunction(value => document.querySelector('#update-button')?.textContent.includes(value), text); }
+    catch (error) { console.error('Update button:', await page.locator('#update-button').textContent()); throw error; }
+  };
+  const snapshot = () => page.evaluate(() => JSON.parse(localStorage.getItem('kapital-save-v1')));
+  const apply = async expected => {
+    await Promise.all([page.waitForNavigation({ waitUntil: 'domcontentloaded' }), page.locator('#update-button').click()]);
+    await page.waitForSelector('.hero-value'); await settings();
+    assert.ok((await page.locator('.version').textContent()).includes(`test-${expected}`));
+  };
+
+  await page.goto(address);
+  await page.evaluate(() => navigator.serviceWorker.ready);
+  await page.waitForFunction(() => navigator.serviceWorker.controller);
+  await settings(); await status('Aktuell');
+  console.log('PASS: initial install and startup check');
+  assert.ok(checks > 0, 'startup checks the network');
+  await close(); await page.locator('.clock-bar [data-action="pause"]').click();
+  await settings(); await page.locator('[data-action="slots"]').click();
+  await page.locator('[data-action="slot-save"][data-slot="1"]').click();
+  const original = await snapshot();
+  const originalSlot = await page.evaluate(() => localStorage.getItem('kapital-slot-1'));
+  await close(); await settings();
+
+  await context.setOffline(true); await status('Offline');
+  const beforeOffline = checks;
+  await page.locator('#update-button').click();
+  assert.equal(checks, beforeOffline, 'offline clicks do not start network checks');
+  assert.ok((await page.locator('#toast').textContent()).includes('Offline'));
+
+  release = 2;
+  await context.setOffline(false); await status('Spielstand bleibt');
+  console.log('PASS: automatic reconnect check');
+  assert.ok((await page.locator('.version').textContent()).includes('test-1'), 'update waits for the player');
+  await context.setOffline(true);
+  await apply(2); // A completely cached update can be installed without Internet.
+  console.log('PASS: cached update installed offline');
+  let restored = await snapshot();
+  assert.deepEqual(restored.entities, original.entities); assert.equal(restored.hour, original.hour); assert.equal(restored.paused, true);
+  assert.equal(await page.evaluate(() => localStorage.getItem('kapital-slot-1')), originalSlot);
+
+  // A new launch must discover an update even though navigation uses the old cached shell.
+  await page.close(); release = 3;
+  const beforeStartup = checks;
+  await context.setOffline(false); page = await context.newPage(); observe(page);
+  await page.goto(address); await settings(); await status('Spielstand bleibt');
+  assert.ok(checks > beforeStartup); await apply(3); await status('Aktuell');
+
+  const beforeManual = checks;
+  await page.locator('#update-button').click(); await status('Aktuell');
+  assert.ok(checks > beforeManual, 'manual check bypasses the foreground throttle');
+
+  // A failed precache must leave the previous version and saved game playable.
+  release = 4; brokenRelease = true;
+  await page.locator('#update-button').click(); await status('Erneut versuchen');
+  assert.ok((await page.locator('.version').textContent()).includes('test-3'));
+  await context.setOffline(true); await page.reload(); await page.waitForSelector('.hero-value');
+  restored = await snapshot(); assert.deepEqual(restored.entities, original.entities);
+  brokenRelease = false; await settings(); await context.setOffline(false); await status('Spielstand bleibt');
+  await apply(4);
+  // Resume after the one-minute throttle, without waiting a real minute in the test.
+  release = 5; const beforeResume = checks;
+  await page.evaluate(() => {
+    const now = Date.now; Date.now = () => now() + 61000;
+    document.dispatchEvent(new Event('visibilitychange'));
+    Date.now = now;
+  });
+  await status('Spielstand bleibt'); assert.ok(checks > beforeResume, 'foreground resume checks for updates');
+  await apply(5);
+  assert.equal(await page.evaluate(() => localStorage.getItem('kapital-slot-1')), originalSlot);
+  assert.deepEqual(errors, []);
+  console.log('PASS: startup, resume, manual and reconnect checks; HTTP-cache bypass; opt-in activation; offline installation; saved game and slots preserved; failed update recovery.');
+} finally {
+  if (browser) await browser.close();
+  await new Promise(resolve => server.close(resolve));
+}

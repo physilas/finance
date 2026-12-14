@@ -11,6 +11,9 @@ const tone = v => v >= 0 ? 'positive' : 'negative';
 const KEY = 'kapital-save-v1';
 let state, view = 'overview', marketOwner = 'holding', marketType = 'bond', portfolioOwner = 'holding';
 let offline = null, storageError = false, offlineReady = false, toastTimer, lastRender = 0, pendingUpdate = null;
+let updateRegistration = null, registrationPromise = null, updateCheck = null, updateStatus = 'idle', lastUpdateCheck = 0;
+let applyingUpdate = false, reloadNeeded = false;
+const watchedWorkers = new WeakSet();
 const icons = {
   overview: '<path d="M3 10 12 3l9 7v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z"/>',
   holding: '<rect x="4" y="7" width="16" height="14" rx="2"/><path d="M9 7V3h6v4M4 13h16M10 13v3h4v-3"/>',
@@ -219,7 +222,103 @@ function reportSheet(owner = 'holding') {
   openSheet(`${NAMES[owner]} · Abschluss`, `<p class="sheet-note">${state.lastReport ? `Letzter abgeschlossener Monat: ${state.lastReport.month}` : 'Laufender Monat · Steuern werden zum Monatsende gebucht.'}</p><div class="panel">${row('Erträge', eur(r.income))}${row('Realisierte Kursgewinne', signed(r.investment))}${row('Zinsaufwand', '−' + eur(r.interest))}${row('Betrieb & Gebühren', '−' + eur(r.costs))}${row('Schäden & Ausfälle', '−' + eur(r.losses))}${row('Steuern', '−' + eur(r.tax))}${row('Ergebnis', signed(profit), tone(profit))}</div><p class="sheet-note">Marktwertänderungen offener Anlagen verändern das Eigenkapital, aber nicht das Betriebsergebnis. Kreditrückzahlungen, Einlagen und Reservenauszahlungen sind keine Erträge oder neuen Kosten.</p>`);
 }
 function settingsSheet() {
-  openSheet('Dein Spiel', `<div class="settings-status"><span class="status-dot ${offlineReady ? '' : 'paused'}"></span><span id="offline-status">${offlineReady ? 'Offline bereit' : 'Offline-Cache wird vorbereitet …'}</span></div><div class="panel">${button(`Speicherstände <span>3 Plätze ${icon('chevron')}</span>`, 'slots', 'settings-row')}${button(`Spieltempo <span>${state.speed}× ${icon('chevron')}</span>`, 'time', 'settings-row')}${button(`Anleitung <span>${icon('chevron')}</span>`, 'guide', 'settings-row')}${button(`Simulation & Formeln <span>${icon('chevron')}</span>`, 'model', 'settings-row')}${button(`Spielstand exportieren <span>${icon('download')}</span>`, 'export', 'settings-row')}<label class="settings-row file-label">Spielstand importieren <input id="import-file" type="file" accept=".json,application/json">${icon('plus')}</label>${button(`Neues Spiel <span>${icon('chevron')}</span>`, 'reset', 'settings-row danger')}</div>${pendingUpdate ? button('Update laden · Spielstand bleibt', 'update', 'primary-button') : ''}<p class="sheet-note">Alles bleibt auf diesem Gerät. Regelmäßig ein Backup exportieren: Das Löschen von Website-Daten entfernt auch den Spielstand.</p><p class="version">KAPITAL · v1.1 · klein anfangen, groß denken.</p>`);
+  openSheet('Dein Spiel', `<div class="settings-status"><span class="status-dot ${offlineReady ? '' : 'paused'}"></span><span id="offline-status">${offlineReady ? 'Offline bereit' : 'Offline-Cache wird vorbereitet …'}</span></div><div class="panel">${button('Nach Updates suchen', 'update', 'settings-row', 'id="update-button"')}${button(`Speicherstände <span>3 Plätze ${icon('chevron')}</span>`, 'slots', 'settings-row')}${button(`Spieltempo <span>${state.speed}× ${icon('chevron')}</span>`, 'time', 'settings-row')}${button(`Anleitung <span>${icon('chevron')}</span>`, 'guide', 'settings-row')}${button(`Simulation & Formeln <span>${icon('chevron')}</span>`, 'model', 'settings-row')}${button(`Spielstand exportieren <span>${icon('download')}</span>`, 'export', 'settings-row')}<label class="settings-row file-label">Spielstand importieren <input id="import-file" type="file" accept=".json,application/json">${icon('plus')}</label>${button(`Neues Spiel <span>${icon('chevron')}</span>`, 'reset', 'settings-row danger')}</div><p class="sheet-note">Updates werden mit Internet beim Start automatisch gesucht. Neue Versionen installierst du per Knopfdruck; dein Spielstand bleibt erhalten.</p><p class="sheet-note">Alles bleibt auf diesem Gerät. Regelmäßig ein Backup exportieren: Das Löschen von Website-Daten entfernt auch den Spielstand.</p><p class="version">KAPITAL · v1.2 · klein anfangen, groß denken.</p>`);
+  refreshUpdateControls();
+}
+function refreshUpdateControls() {
+  const control = $('#update-button');
+  if (control) {
+    const available = !!pendingUpdate || reloadNeeded;
+    const busy = updateStatus === 'checking' || applyingUpdate;
+    const status = applyingUpdate ? 'Wird geladen …' : busy ? 'Prüfe …' : available ? 'Spielstand bleibt' : ({ idle: 'Prüfen', current: 'Aktuell', offline: 'Offline', error: 'Erneut versuchen', unsupported: 'Nicht verfügbar' }[updateStatus] || 'Prüfen');
+    control.innerHTML = `${available ? 'Update installieren' : 'Nach Updates suchen'}<span role="status" aria-live="polite">${status} ${icon(available ? 'download' : 'chevron')}</span>`;
+    control.disabled = busy || updateStatus === 'unsupported';
+    control.setAttribute('aria-busy', String(busy));
+  }
+  const label = $('#offline-status');
+  if (label && offlineReady) label.textContent = 'Offline bereit';
+}
+function announceUpdate(worker) {
+  const fresh = pendingUpdate !== worker;
+  pendingUpdate = worker;
+  updateStatus = 'available'; refreshUpdateControls();
+  if (fresh) toast('Update bereit · in Einstellungen installieren.');
+}
+function watchWorker(worker) {
+  if (!worker || watchedWorkers.has(worker)) return;
+  watchedWorkers.add(worker);
+  const changed = () => {
+    if (worker.state === 'installed' && navigator.serviceWorker.controller) announceUpdate(worker);
+    if (worker.state === 'activated') { offlineReady = true; refreshUpdateControls(); }
+  };
+  worker.addEventListener('statechange', changed);
+  changed();
+}
+function bindRegistration(registration) {
+  if (updateRegistration !== registration) {
+    updateRegistration = registration;
+    registration.addEventListener('updatefound', () => watchWorker(registration.installing));
+  }
+  offlineReady = !!registration.active;
+  if (registration.waiting) announceUpdate(registration.waiting);
+  watchWorker(registration.installing);
+  refreshUpdateControls();
+  return registration;
+}
+function waitForWorker(worker, untilActive = false) {
+  return new Promise((resolve, reject) => {
+    const finish = error => {
+      clearTimeout(timer); worker.removeEventListener('statechange', changed);
+      if (error) reject(error); else resolve();
+    };
+    const changed = () => {
+      if (worker.state === 'activated' || (!untilActive && worker.state === 'installed')) finish();
+      else if (worker.state === 'redundant') finish(new Error('Update konnte nicht geladen werden.'));
+    };
+    const timer = setTimeout(() => finish(new Error('Update-Prüfung dauert zu lange. Bitte erneut versuchen.')), 25000);
+    worker.addEventListener('statechange', changed); changed();
+  });
+}
+async function checkForUpdates({ manual = false, force = false } = {}) {
+  if (!('serviceWorker' in navigator)) { updateStatus = 'unsupported'; refreshUpdateControls(); return; }
+  if (!navigator.onLine) { updateStatus = 'offline'; refreshUpdateControls(); if (manual) toast('Offline · Updates benötigen Internet.'); return; }
+  if (updateCheck) return updateCheck;
+  if (!force && Date.now() - lastUpdateCheck < 60000) return;
+  updateCheck = (async () => {
+    updateStatus = 'checking'; refreshUpdateControls();
+    try {
+      await registrationPromise;
+      const registration = updateRegistration || bindRegistration(await navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }));
+      const installing = registration.installing || (!registration.active && registration.waiting);
+      // On the first launch, wait for activation too; every wait has a timeout.
+      if (installing) await waitForWorker(installing, !registration.active);
+      if (!registration.active) throw new Error('Noch keine Offline-Version verfügbar.');
+      if (!registration.waiting && !reloadNeeded) {
+        await registration.update();
+        if (registration.installing) { watchWorker(registration.installing); await waitForWorker(registration.installing); }
+      }
+      if (registration.waiting) announceUpdate(registration.waiting);
+      else { updateStatus = reloadNeeded ? 'available' : 'current'; refreshUpdateControls(); if (manual && !reloadNeeded) toast('Du spielst die aktuelle Version.'); }
+    } catch {
+      if (!updateRegistration?.active) updateRegistration = null;
+      updateStatus = navigator.onLine ? 'error' : 'offline'; refreshUpdateControls();
+      if (manual) toast('Update-Prüfung fehlgeschlagen. Dein Spiel läuft weiter.');
+    } finally { lastUpdateCheck = Date.now(); updateCheck = null; }
+  })();
+  return updateCheck;
+}
+function installUpdate() {
+  if (applyingUpdate) return;
+  if (!pendingUpdate && !reloadNeeded) { void checkForUpdates({ manual: true, force: true }); return; }
+  moveTime(); save();
+  if (storageError) { toast('Bitte zuerst den Spielstand exportieren. Speichern ist derzeit nicht möglich.'); return; }
+  applyingUpdate = true; refreshUpdateControls();
+  if (reloadNeeded) { location.reload(); return; }
+  try { pendingUpdate.postMessage({ type: 'SKIP_WAITING' }); }
+  catch { applyingUpdate = false; updateStatus = 'error'; refreshUpdateControls(); toast('Update fehlgeschlagen. Bitte erneut versuchen.'); return; }
+  setTimeout(() => {
+    if (applyingUpdate) { applyingUpdate = false; refreshUpdateControls(); toast('Update dauert länger. Bitte erneut versuchen.'); }
+  }, 10000);
 }
 function readSlot(index) {
   const raw = localStorage.getItem(`kapital-slot-${index}`);
@@ -299,7 +398,7 @@ document.addEventListener('click', event => {
     else if (action === 'reset') openSheet('Neu beginnen?', `<p class="sheet-note">Der aktuelle Spielstand wird ersetzt. Exportiere vorher ein Backup, wenn du ihn behalten möchtest.</p>${button('Backup exportieren', 'export', 'soft-button full')}${button('Spiel zurücksetzen', 'confirm-reset', 'primary-button destructive')}`);
     else if (action === 'confirm-reset') { state = createGame(); offline = null; storageError = false; marketOwner = portfolioOwner = 'private'; persist(); $('#sheet').close(); view = 'overview'; render(); toast('Dein neuer Anfang.'); }
     else if (action === 'confirm-import') { state = validateSave(pendingImport); offline = catchUp(state); pendingImport = null; storageError = false; marketOwner = portfolioOwner = state.entities.holding.founded ? 'holding' : 'private'; persist(); $('#sheet').close(); view = 'overview'; render(); toast('Spielstand geladen.'); }
-    else if (action === 'update' && pendingUpdate) { save(); pendingUpdate.postMessage({ type: 'SKIP_WAITING' }); }
+    else if (action === 'update') installUpdate();
     else if (HELP[action]) openSheet(HELP[action][0], `<div class="prose">${HELP[action][1]}</div>`);
   } catch (e) { errorText(e); }
 });
@@ -394,31 +493,33 @@ document.addEventListener('visibilitychange', () => {
     const result = catchUp(state);
     if (result.elapsed > 60000 && result.hours) offline = result;
     save(); render();
+    void checkForUpdates();
   }
 });
 window.addEventListener('pagehide', () => { catchUp(state); save(); });
-window.addEventListener('pageshow', event => { if (event.persisted) { const r = catchUp(state); if (r.hours) offline = r; render(); } });
+window.addEventListener('pageshow', event => { if (event.persisted) { const r = catchUp(state); if (r.hours) offline = r; render(); void checkForUpdates(); } });
+window.addEventListener('online', () => { void checkForUpdates({ force: true }); });
+window.addEventListener('offline', () => { updateStatus = 'offline'; refreshUpdateControls(); });
 render(); save();
 // Safari's gesture events also fire on iOS versions that ignore viewport zoom limits.
 document.addEventListener('gesturestart', event => event.preventDefault(), { passive: false });
 document.addEventListener('gesturechange', event => event.preventDefault(), { passive: false });
 setInterval(liveUpdate, 1000);
 if ('serviceWorker' in navigator) {
-  let reloading = false;
+  let reloading = false, hadController = !!navigator.serviceWorker.controller;
   navigator.serviceWorker.addEventListener('controllerchange', () => {
-    if (pendingUpdate && !reloading) { reloading = true; location.reload(); }
-  });
-  navigator.serviceWorker.register('./sw.js').then(async registration => {
-    await navigator.serviceWorker.ready;
     offlineReady = true;
-    const label = $('#offline-status'); if (label) label.textContent = 'Offline bereit';
-    if (registration.waiting && navigator.serviceWorker.controller) pendingUpdate = registration.waiting;
-    registration.addEventListener('updatefound', () => {
-      const worker = registration.installing;
-      worker.addEventListener('statechange', () => {
-        if (worker.state === 'installed' && navigator.serviceWorker.controller) { pendingUpdate = worker; toast('Neue Version verfügbar · Einstellungen öffnen.'); }
-      });
-    });
+    if (applyingUpdate && !reloading) { reloading = true; location.reload(); }
+    else if (hadController) { reloadNeeded = true; updateStatus = 'available'; refreshUpdateControls(); toast('Update bereit · in Einstellungen installieren.'); }
+    hadController = true;
+  });
+  registrationPromise = navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).then(bindRegistration).catch(async () => {
+    const existing = await navigator.serviceWorker.getRegistration('./');
+    if (existing) return bindRegistration(existing);
+    updateStatus = navigator.onLine ? 'error' : 'offline'; refreshUpdateControls();
+  });
+  registrationPromise.then(() => {
+    void checkForUpdates({ force: true });
     if (navigator.storage?.persist) navigator.storage.persist().catch(() => {});
-  }).catch(() => { const label = $('#offline-status'); if (label) label.textContent = 'Offline nicht bereit. Bitte online neu laden.'; });
-}
+  }).catch(() => { updateStatus = 'error'; refreshUpdateControls(); });
+} else { updateStatus = 'unsupported'; }

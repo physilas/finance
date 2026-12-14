@@ -55,6 +55,10 @@ npm test
 
 Öffnen: http://localhost:4173/finance/
 
+`npm run test:browser` prüft mit lokal installiertem Playwright den vollständigen Update-Ablauf gegen einen Testserver mit mehreren Releases: Startprüfung, manuelle Suche, Wiederverbinden, Installation ohne Internet, Erhalt von Spielstand und Speicherplätzen sowie Wiederherstellung nach fehlgeschlagenem Download. Alternativ wählen `PLAYWRIGHT_MODULE` und `CHROME_PATH` eine vorhandene Playwright-Installation und Browser-Binärdatei. Diese Werkzeuge sind nur für den Test erforderlich.
+
 Die Dateien im Repository-Root können direkt von GitHub Pages aus dem Hauptbranch veröffentlicht werden. Alle Asset-Pfade sind relativ und funktionieren im Projekt-Unterverzeichnis. `.nojekyll` verhindert Jekyll-Verarbeitung.
 
-Service Worker cacht die vollständige App. Bei neuen Releases die Cache-Version in `sw.js` erhöhen. Updates werden bewusst gemeinsam aktiviert, damit Oberfläche und Simulationsmodell zusammenpassen. Verfügbare Updates erscheinen in den Einstellungen; beim Laden bleibt der Spielstand erhalten.
+Service Worker cacht die vollständige App. Bei neuen Releases die Cache-Version in `sw.js` erhöhen. Die App prüft beim Start, beim Zurückkehren in den Vordergrund und nach Wiederherstellen der Verbindung automatisch auf Updates. Vordergrundprüfungen sind auf einmal pro Minute begrenzt; der dauerhaft sichtbare Knopf **Einstellungen → Nach Updates suchen** prüft jederzeit manuell. Ohne Verbindung wird keine Prüfung gestartet.
+
+Eine gefundene Version wird vollständig vorgeladen; der Knopf wechselt zu **Update installieren**. Erst nach Antippen wird der aktuelle Spielstand gesichert und die App neu geladen. Manuelle Speicherplätze bleiben erhalten. Bei einem Speicherfehler wird die Installation gestoppt, damit der aktuelle Fortschritt vorher exportiert werden kann. Neue Versionen werden gemeinsam aktiviert, damit Oberfläche und Simulationsmodell zusammenpassen. Sowohl die Worker-Prüfung als auch das Laden neuer App-Dateien umgehen den HTTP-Cache.
