@@ -1,0 +1,377 @@
+import { createGame, catchUp, wealth, equity, quotes, assetValue, available, bankStats, insuranceStats, transfer, buyAsset, sellAsset, setPolicy, validateSave, runningProfit, OWNERS, NAMES, LINES, HOUR_MS } from './engine.js';
+
+const $ = s => document.querySelector(s);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const eur = (v, digits = 0) => new Intl.NumberFormat('de-DE', { style: 'currency', currency: 'EUR', maximumFractionDigits: digits }).format(v);
+const compact = v => Math.abs(v) >= 1e6 ? `${(v / 1e6).toLocaleString('de-DE', { maximumFractionDigits: 2 })} Mio. €` : Math.abs(v) >= 10000 ? `${(v / 1000).toLocaleString('de-DE', { maximumFractionDigits: 0 })} Tsd. €` : eur(v);
+const pct = (v, digits = 1) => `${(v * 100).toLocaleString('de-DE', { minimumFractionDigits: digits, maximumFractionDigits: digits })} %`;
+const num = v => Math.round(v).toLocaleString('de-DE');
+const signed = v => `${v >= 0 ? '+' : '−'}${eur(Math.abs(v))}`;
+const tone = v => v >= 0 ? 'positive' : 'negative';
+const KEY = 'kapital-save-v1';
+let state, view = 'overview', marketOwner = 'holding', marketType = 'bond', portfolioOwner = 'holding';
+let offline = null, storageError = false, offlineReady = false, toastTimer, lastRender = 0, pendingUpdate = null;
+const icons = {
+  overview: '<path d="M3 10 12 3l9 7v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z"/>',
+  holding: '<rect x="4" y="7" width="16" height="14" rx="2"/><path d="M9 7V3h6v4M4 13h16M10 13v3h4v-3"/>',
+  bank: '<path d="m3 8 9-5 9 5M3 21h18M5 10v8M10 10v8M14 10v8M19 10v8"/>',
+  insurance: '<path d="m12 3 8 3v6c0 5-8 9-8 9s-8-4-8-9V6zM8 12l3 3 5-6"/>',
+  market: '<path d="M3 17 9 11l4 4 8-11M15 4h6v6M3 21h18"/>',
+  settings: '<path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="3"/><circle cx="15" cy="17" r="3"/>',
+  arrow: '<path d="M5 12h14m-5-5 5 5-5 5"/>',
+  chevron: '<path d="m9 6 6 6-6 6"/>',
+  close: '<path d="m6 6 12 12M6 18 18 6"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  pause: '<path d="M8 5v14M16 5v14"/>',
+  play: '<path d="m7 4 14 8-14 8z"/>',
+  info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7v.1"/>',
+  bond: '<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 8h6M9 12h6M9 16h3"/>',
+  property: '<path d="M4 21V8l8-5 8 5v13M2 21h20M8 9h1m6 0h1m-8 4h1m6 0h1m-6 8v-4h4v4"/>',
+  project: '<path d="m13 2-9 12h7l-1 8 10-13h-7z"/>',
+  private: '<circle cx="12" cy="8" r="4"/><path d="M4 21v-2a8 8 0 0 1 16 0v2"/>',
+  download: '<path d="M12 3v12m-5-5 5 5 5-5M4 17v4h16v-4"/>',
+};
+const icon = (id, cls = '') => `<svg class="icon ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[id] || icons.holding}</svg>`;
+const button = (text, action, cls = '', attrs = '') => `<button class="${cls}" data-action="${action}" ${attrs}>${text}</button>`;
+const metric = (label, value, sub = '', cls = '') => `<div class="metric ${cls}"><span class="label">${label}</span><strong>${value}</strong>${sub ? `<small>${sub}</small>` : ''}</div>`;
+const row = (label, value, cls = '') => `<div class="data-row"><span>${label}</span><strong class="${cls}">${value}</strong></div>`;
+function dateLabel(hour = state.hour) {
+  const month = Math.floor(hour / 720), day = Math.floor(hour % 720 / 24) + 1;
+  return `${String(day).padStart(2, '0')}. ${['Jan', 'Feb', 'Mär', 'Apr', 'Mai', 'Jun', 'Jul', 'Aug', 'Sep', 'Okt', 'Nov', 'Dez'][month % 12]} ${2027 + Math.floor(month / 12)}`;
+}
+function toast(text) {
+  $('#toast').textContent = text; $('#toast').classList.add('visible');
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => $('#toast').classList.remove('visible'), 4000);
+}
+function persist() {
+  try { localStorage.setItem(KEY, JSON.stringify(state)); storageError = false; }
+  catch { if (!storageError) toast('Speichern nicht möglich. Bitte ein Backup exportieren.'); storageError = true; }
+}
+try {
+  const raw = localStorage.getItem(KEY);
+  state = raw ? validateSave(JSON.parse(raw)) : createGame();
+  if (raw) offline = catchUp(state);
+} catch {
+  // Never overwrite an unreadable save without giving the player a recovery route.
+  storageError = true;
+  state = createGame();
+}
+function save() { if (!storageError) persist(); }
+function moveTime() { if (!document.hidden) catchUp(state); }
+function chart() {
+  const points = [...state.history.map(p => p.wealth), wealth(state)];
+  const min = Math.min(...points) * .997, max = Math.max(...points) * 1.003;
+  const path = points.map((p, i) => `${i === 0 ? 'M' : 'L'}${i / Math.max(1, points.length - 1) * 320},${60 - (p - min) / Math.max(1, max - min) * 48}`).join(' ');
+  const y = 60 - (points.at(-1) - min) / Math.max(1, max - min) * 48;
+  return `<svg class="wealth-chart" viewBox="0 0 320 72" role="img" aria-label="Verlauf des Gesamtvermögens seit Gründung"><defs><linearGradient id="chart-fill" x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stop-color="#d5efa0" stop-opacity=".2"/><stop offset="100%" stop-color="#d5efa0" stop-opacity="0"/></linearGradient></defs><path d="${path} L320,72 L0,72 Z" fill="url(#chart-fill)"/><path d="M0 60H320" stroke="#ffffff14" stroke-dasharray="3 5"/><path d="${path}" fill="none" stroke="#d5efa0" stroke-width="2"/><circle cx="320" cy="${y}" r="3" fill="#d5efa0"/></svg>`;
+}
+function macroStrip() {
+  return `<button class="macro-strip" data-action="economy" aria-label="Konjunktur und Zinsen erklären"><span>Leitzins <b>${pct(state.macro.rate)}</b></span><span>Inflation <b>${pct(state.macro.inflation)}</b></span><span>Wachstum <b class="${tone(state.macro.growth)}">${pct(state.macro.growth)}</b></span></button>`;
+}
+function section(title, extra = '') { return `<div class="section-heading"><h2>${title}</h2>${extra}</div>`; }
+function offlineBanner() {
+  if (!offline || offline.elapsed < 60000 || !offline.hours) return '';
+  return `<button class="offline-banner" data-action="offline"><span class="status-dot"></span><span>Zurück im Geschäft<small>${num(offline.hours / 24)} Spieltage vergangen${offline.capped ? ' · Limit erreicht' : ''}</small></span><strong class="${tone(offline.delta)}">${signed(offline.delta)}</strong>${icon('chevron')}</button>`;
+}
+function overview() {
+  const w = wealth(state), delta = w - state.history[0].wealth;
+  const target = [6500000, 7500000, 10000000, 15000000, 25000000, 50000000, 100000000].find(t => t > w) || Math.ceil(w / 50000000) * 50000000 + 50000000;
+  const prev = [...[6000000, 6500000, 7500000, 10000000, 15000000, 25000000, 50000000, 100000000]].reverse().find(t => t < target) || 0;
+  const progress = Math.max(0, Math.min(100, (w - prev) / (target - prev) * 100));
+  return `${offlineBanner()}<section class="hero"><div class="hero-top"><span>Dein Gesamtvermögen</span>${button(icon('info'), 'wealth-help', 'icon-button', 'aria-label="Vermögen verstehen"')}</div><div class="hero-value" data-counter="wealth">${eur(w)}</div><div class="hero-change">${signed(delta)} <span>seit Gründung</span></div>${chart()}<div class="hero-bottom"><span>Nächstes Ziel <b>${compact(target)}</b></span><span>${Math.round(progress)} %</span></div><div class="progress"><i style="width:${progress}%"></i></div></section>
+    ${macroStrip()}
+    ${section('Dein Unternehmensnetz', '<span class="eyebrow">100 % in deiner Hand</span>')}
+    <div class="entity-grid">${OWNERS.map(id => entityCard(id)).join('')}</div>
+    <div class="quick-actions">${button(`${icon('arrow')} Kapital bewegen`, 'transfer', 'soft-button')}${button(`${icon('market')} Investieren`, 'go-market', 'soft-button')}</div>
+    ${section('Puls der Holding', button('Alle', 'journal', 'text-button'))}
+    <div class="panel log-preview">${state.log.slice(0, 3).map(logRow).join('')}</div>
+    <p class="footnote">Dein Geld arbeitet weiter. Auch wenn du gehst.</p>`;
+}
+function entityCard(id) {
+  const e = state.entities[id], value = equity(state, id);
+  const tag = id === 'private' ? 'Du' : id === 'holding' ? 'Muttergesellschaft' : e.closed ? 'Abgewickelt' : id === 'bank' ? `${num(state.bank.clients)} Konten` : `${num(insuranceStats(state).clients)} Verträge`;
+  return `<button class="entity-card ${e.closed ? 'closed' : ''}" data-action="${id === 'private' ? 'private' : 'nav'}" data-view="${id}"><span class="entity-top">${icon(id)}${icon('chevron')}</span><span class="label">${NAMES[id]}</span><strong>${compact(value)}</strong><small>${tag}</small></button>`;
+}
+function entityHead(id, label) {
+  const e = state.entities[id];
+  return `<div class="page-title"><div><span class="eyebrow">${label}</span><h1>${NAMES[id]}</h1></div><span class="entity-badge">${icon(id)}</span></div><section class="balance-panel"><span class="label">${id === 'private' ? 'Nettovermögen' : 'Eigenkapital'}</span><div class="balance-value">${eur(equity(state, id))}</div><div class="balance-sub"><span>Kasse <b data-counter="${id}">${eur(e.cash)}</b></span><span class="${tone(runningProfit(state, id))}">${signed(runningProfit(state, id))}<small> laufender Monat¹</small></span></div></section>${e.closed ? '<div class="warning">Abgewickelt. Die Beteiligung ist verloren.</div>' : ''}`;
+}
+function holding() {
+  const subsidiaries = Math.max(0, equity(state, 'bank')) + Math.max(0, equity(state, 'insurance'));
+  return `${entityHead('holding', 'Deine Schaltzentrale')}
+    <div class="metrics two">${metric('Beteiligungen', compact(subsidiaries), 'Bank + Versicherung')}${metric('Frei verfügbar', compact(available(state, 'holding')), 'für Kapital & Anlagen')}</div>
+    ${section('Kapitalallokation')}
+    <div class="panel">${OWNERS.filter(x => x !== 'holding').map(id => `<button class="capital-row" data-action="transfer" data-from="holding" data-to="${id}"><span class="mini-icon">${icon(id)}</span><span>${id === 'private' ? 'An dich ausschütten' : `${NAMES[id]} kapitalisieren`}<small>${id === 'private' ? '25 % Ausschüttungssteuer' : 'Eigenkapital zuführen'}</small></span>${icon('arrow')}</button>`).join('')}</div>
+    <div class="quick-actions">${button('Dividenden holen', 'transfer', 'soft-button', 'data-from="bank" data-to="holding"')}${button(`${icon('plus')} Anlage kaufen`, 'go-market', 'soft-button', 'data-owner="holding"')}</div>
+    ${portfolio('holding')}${reportBlock('holding')}
+    <p class="footnote">Beteiligungen werden im Gesamtvermögen einmal gezählt.</p>`;
+}
+function bank() {
+  const b = bankStats(state), p = state.bank.policy;
+  const warn = !state.entities.bank.closed && (b.capitalRatio < .14 || b.liquidity < 1);
+  return `${entityHead('bank', 'Einlagen → Kredite → Zinsmarge')}${macroStrip()}
+    ${warn ? '<div class="warning">Kapital oder Liquidität knapp. Ausschüttung gesperrt.</div>' : ''}
+    <div class="metrics two">${metric('Kapitalquote', pct(b.capitalRatio), 'Ziel ≥ 14 %', b.capitalRatio < .14 ? 'negative' : '')}${metric('Liquidität', pct(b.liquidity, 0), 'Ziel ≥ 100 %', b.liquidity < 1 ? 'negative' : '')}</div>
+    ${section('Steuerung', button(icon('info'), 'bank-help', 'icon-button', 'aria-label="Bankmodell erklären"'))}
+    <div class="panel controls">${range('bank', 'depositRate', 'Einlagenzins', p.depositRate, 0, .08, .001, pct(p.depositRate), 'Höher = mehr Einlagen, höhere Zinskosten')}${range('bank', 'spread', 'Kreditaufschlag', p.spread, .015, .1, .001, pct(p.spread), 'Höher = mehr Marge, weniger Nachfrage')}
+    <div class="control"><div class="control-label"><label>Kreditrisiko</label></div>${segmented('risk', ['Defensiv', 'Balance', 'Offensiv'], p.risk, 'bank')}<small>Neugeschäft · Risiko, Nachfrage und Kapitalbedarf</small></div>
+    ${range('bank', 'marketing', 'Marketing / Monat', p.marketing, 0, 30000, 1000, eur(p.marketing), 'Kundengewinnung für Konten und Kredite')}</div>
+    ${section('Bilanz', button('Details', 'bank-help', 'text-button'))}<div class="panel">${row('Kundeneinlagen', compact(state.bank.deposits))}${row('Kreditbestand', compact(b.loans))}${row('Zinsmarge', pct(b.margin))}${row('Notfallkredit', eur(state.entities.bank.debt))}${row('Ausschüttbar', compact(available(state, 'bank')))}</div>
+    <div class="quick-actions">${button('An Holding ausschütten', 'transfer', 'soft-button', 'data-from="bank" data-to="holding"')}${button('Anlagen', 'go-market', 'soft-button', 'data-owner="bank"')}</div>${portfolio('bank')}${reportBlock('bank')}`;
+}
+function insurance() {
+  const i = insuranceStats(state), p = state.insurance.policy;
+  return `${entityHead('insurance', 'Risiko zeichnen. Reserven halten.')}
+    ${i.solvency < 1.25 && !state.entities.insurance.closed ? '<div class="warning">Neugeschäft gestoppt. Mehr Eigenkapital erforderlich.</div>' : ''}
+    <div class="metrics two">${metric('Solvenz', pct(i.solvency, 0), 'Ziel ≥ 150 %', i.solvency < 1.5 ? 'negative' : '')}${metric('Combined Ratio', pct(i.combined), 'Erwartung · unter 100 % profitabel', i.combined > 1 ? 'negative' : '')}</div>
+    ${section('Underwriting', button(icon('info'), 'insurance-help', 'icon-button', 'aria-label="Versicherungsmodell erklären"'))}
+    <div class="panel controls">${range('insurance', 'price', 'Prämienniveau', p.price, .8, 1.6, .01, pct(p.price, 0), 'Höher = mehr Ertrag, weniger Wachstum')}${range('insurance', 'reinsurance', 'Rückversicherung', p.reinsurance, 0, .9, .05, pct(p.reinsurance, 0), 'Gibt Schadenrisiko gegen laufende Kosten ab')}
+    <div class="control"><div class="control-label"><label>Neugeschäft</label></div>${segmented('mix', ['Privatkunden', 'Gemischt', 'Gewerbe'], p.mix, 'insurance')}<small>Gewerbe: größere Prämien und größere Einzelschäden</small></div>
+    ${range('insurance', 'marketing', 'Marketing / Monat', p.marketing, 0, 30000, 1000, eur(p.marketing), 'Mehr Nachfrage bei tragfähigen Preisen')}</div>
+    ${section('Risikobuch')}<div class="panel">${LINES.map((l, idx) => row(`${l.name} · ${num(state.insurance.clients[idx])} Verträge`, `${eur(l.premium * p.price)} / J.`)).join('')}${row('Jahresprämien', compact(i.premium))}${row('Schadenreserven', compact(state.insurance.reserves))}${row('Kapitalbedarf · SCR', compact(i.scr))}</div>
+    <div class="quick-actions">${button('An Holding ausschütten', 'transfer', 'soft-button', 'data-from="insurance" data-to="holding"')}${button('Anlagen', 'go-market', 'soft-button', 'data-owner="insurance"')}</div>${portfolio('insurance')}${reportBlock('insurance')}`;
+}
+function range(owner, key, label, value, min, max, step, formatted, hint) {
+  return `<div class="control"><div class="control-label"><label for="${owner}-${key}">${label}</label><output for="${owner}-${key}">${formatted}</output></div><input id="${owner}-${key}" type="range" min="${min}" max="${max}" step="${step}" value="${value}" data-policy="${key}" data-owner="${owner}" ${state.entities[owner].closed ? 'disabled' : ''}><small>${hint}</small></div>`;
+}
+function segmented(key, labels, selected, owner) {
+  return `<div class="segmented">${labels.map((l, idx) => `<button class="${idx === selected ? 'selected' : ''}" data-action="policy" data-owner="${owner}" data-key="${key}" data-value="${idx}" aria-pressed="${idx === selected}" ${state.entities[owner].closed ? 'disabled' : ''}>${l}</button>`).join('')}</div>`;
+}
+function ownerSelect(value, key) { return `<select data-select="${key}" aria-label="Inhaber">${OWNERS.map(id => `<option value="${id}" ${id === value ? 'selected' : ''}>${NAMES[id]}</option>`).join('')}</select>`; }
+function market() {
+  const offers = quotes(state).filter(q => q.type === marketType);
+  return `<div class="page-title"><div><span class="eyebrow">Kapital sucht Rendite</span><h1>Investieren</h1></div><span class="entity-badge">${icon('market')}</span></div>
+    ${macroStrip()}<div class="market-owner"><span>Kaufen für ${ownerSelect(marketOwner, 'marketOwner')}</span><span class="available"><small>Frei verfügbar</small><b>${compact(available(state, marketOwner))}</b></span></div>
+    <div class="segmented type-tabs">${[['bond', 'Anleihen'], ['property', 'Immobilien'], ['project', 'Projekte']].map(([id, label]) => button(label, 'market-type', id === marketType ? 'selected' : '', `data-type="${id}" aria-pressed="${id === marketType}"`)).join('')}</div>
+    <div class="offer-list">${offers.map(q => `<button class="offer-card" data-action="offer" data-id="${q.id}"><span class="offer-main"><span class="asset-symbol">${icon(q.type)}</span><span><strong>${q.name}</strong><small>${q.sector}</small></span><span class="offer-return"><b>${pct(q.type === 'bond' ? q.yield : q.type === 'property' ? (q.rent * (1 - q.vacancy) - q.price * q.maintenance) / q.price : q.yield)}</b><small>${q.type === 'bond' ? 'Effektiv p. a.' : q.type === 'property' ? 'Netto vor Steuer' : 'ab Betrieb p. a.'}</small></span></span><span class="offer-bottom">${q.type === 'bond' ? `<span class="rating">${q.ratings[0]} <span>V</span> · ${q.ratings[1]} <span>M</span> · ${q.ratings[2]} <span>N</span></span><span>${q.term / 12} Jahre ${icon('chevron')}</span>` : `<span>${eur(q.price)}${q.type === 'project' ? ` · ${q.build} Mon. Bau` : ''}</span><span>Details ${icon('chevron')}</span>`}</span></button>`).join('')}</div>
+    <p class="footnote">${marketType === 'bond' ? 'V · Veritas, M · Meridian, N · Nord. Fiktive Ratingagenturen.' : marketType === 'property' ? 'Mieten schwanken mit Leerstand und Konjunktur.' : 'Bauzeit, Kostenüberschreitungen und Restwert beachten.'}</p>
+    ${section('Dein Portfolio', ownerSelect(portfolioOwner, 'portfolioOwner'))}${portfolio(portfolioOwner, true)}`;
+}
+function portfolio(id, bare = false) {
+  const assets = state.entities[id].assets;
+  return `${bare ? '' : section('Anlagen', `<span class="eyebrow">${assets.length} Positionen</span>`)}<div class="panel">${assets.length ? assets.map(a => `<button class="asset-row" data-action="position" data-owner="${id}" data-id="${a.id}"><span class="mini-icon">${icon(a.type)}</span><span>${esc(a.name)}<small>${a.type === 'bond' ? `${pct(a.coupon)} Kupon · ${Math.ceil(a.remaining / 720)} Mon.` : a.type === 'property' ? 'Mieteinnahmen' : sProjectStatus(a)}</small></span><span><b>${compact(assetValue(state, a))}</b><small class="${tone(assetValue(state, a) - a.cost)}">${signed(assetValue(state, a) - a.cost)}</small></span>${icon('chevron')}</button>`).join('') : `<div class="empty">${icon('market')}<span>Noch kein Kapital investiert.</span>${button('Markt öffnen', 'go-market', 'text-button', `data-owner="${id}"`)}</div>`}</div>`;
+}
+function sProjectStatus(a) { return state.hour - a.bought < a.build * 720 ? `Bau · noch ${Math.ceil(a.build - (state.hour - a.bought) / 720)} Monate` : 'In Betrieb'; }
+function reportBlock(id) {
+  const r = state.lastReport?.rows[id];
+  return `${section('Monatsabschluss', button('Bilanz öffnen', 'report', 'text-button', `data-owner="${id}"`))}<div class="panel">${r ? row(`Monat ${state.lastReport.month} · nach Steuer`, signed(r.profit), tone(r.profit)) : '<div class="empty small">Der erste Abschluss folgt nach einem Spielmonat.</div>'}</div><p class="footnote">¹ Laufendes Ergebnis vor Monatssteuer. Einlagen sind kein Ertrag.</p>`;
+}
+function logRow(l) { return `<div class="log-row"><span class="log-dot ${l.kind}"></span><span>${esc(l.text)}<small>${dateLabel(l.hour)}</small></span></div>`; }
+function render() {
+  const scroll = $('#main')?.scrollTop || 0;
+  const content = { overview, holding, bank, insurance, market }[view]();
+  const monthProgress = (state.hour % 720 + state.remainder / HOUR_MS) / 720 * 100;
+  $('#app').innerHTML = `<div class="shell"><header><button class="brand" data-action="nav" data-view="overview" aria-label="Zur Übersicht"><span class="brand-mark">K</span><span>KAPITAL<small>DEINE HOLDING.</small></span></button><div class="header-right"><span class="date">${dateLabel()}</span>${button(icon('settings'), 'settings', 'icon-button', 'aria-label="Einstellungen"')}</div></header>
+    <main id="main">${storageError ? `<button class="warning" data-action="recovery">Speicherproblem · Backup & Wiederherstellung öffnen</button>` : ''}${content}</main>
+    <div class="bottom-dock"><div class="clock-bar"><button class="clock-main" data-action="time"><span class="status-dot ${state.paused ? 'paused' : ''}"></span><span>${state.paused ? 'PAUSIERT' : 'LIVE'}${state.speed > 1 ? ` · ${state.speed}×` : ''}</span><span class="clock-hint">${state.paused ? 'Auch offline angehalten' : `1 Monat ≈ ${60 / state.speed} Min.`}</span></button>${button(icon(state.paused ? 'play' : 'pause'), 'pause', 'icon-button', `aria-label="${state.paused ? 'Fortsetzen' : 'Pausieren'}"`)}</div><div class="time-track"><i style="width:${monthProgress}%"></i></div><nav aria-label="Hauptnavigation">${[['overview', 'Vermögen'], ['holding', 'Holding'], ['bank', 'Bank'], ['insurance', 'Versicherung'], ['market', 'Markt']].map(([id, name]) => `<button class="nav-item ${view === id ? 'active' : ''}" data-action="nav" data-view="${id}" ${view === id ? 'aria-current="page"' : ''}>${icon(id)}<span>${name}</span></button>`).join('')}</nav></div></div>`;
+  lastRender = Date.now();
+  $('#main').scrollTop = scroll;
+}
+function openSheet(title, body, cls = '') {
+  const sheet = $('#sheet');
+  sheet.className = cls;
+  sheet.innerHTML = `<div class="sheet-handle"></div><div class="sheet-heading"><h2 id="sheet-title">${title}</h2>${button(icon('close'), 'close', 'icon-button', 'aria-label="Schließen"')}</div><div class="sheet-body">${body}</div>`;
+  if (!sheet.open) sheet.showModal();
+  sheet.scrollTop = 0;
+}
+function transferSheet(from = 'holding', to = 'bank') {
+  const paths = { private: ['holding'], holding: ['bank', 'insurance', 'private'], bank: ['holding'], insurance: ['holding'] };
+  if (!paths[from].includes(to)) to = paths[from][0];
+  const tax = to === 'private' ? .25 : ['bank', 'insurance'].includes(from) ? .02 : 0;
+  openSheet('Kapital bewegen', `<form id="transfer-form"><div class="transfer-path"><label>Von<select id="transfer-from">${OWNERS.map(id => `<option value="${id}" ${id === from ? 'selected' : ''}>${NAMES[id]}</option>`).join('')}</select></label>${icon('arrow')}<label>Nach<select id="transfer-to">${paths[from].map(id => `<option value="${id}" ${id === to ? 'selected' : ''}>${NAMES[id]}</option>`).join('')}</select></label></div><p class="sheet-note">Frei verfügbar: <b>${eur(available(state, from))}</b></p><label class="amount-label" for="transfer-amount">Bruttobetrag</label><div class="amount-field"><input id="transfer-amount" inputmode="decimal" type="number" min="1" max="${Math.floor(available(state, from))}" step="1" value="${Math.min(100000, Math.floor(available(state, from)))}" required><span>€</span></div><div class="amount-presets">${[25000, 100000, Math.floor(available(state, from))].map((v, i) => button(i === 2 ? 'Max.' : compact(v), 'amount', 'chip', `data-value="${v}"`)).join('')}</div><div class="panel">${row('Steuer', pct(tax, 0))}${row('Nettozufluss', `<span id="net-transfer">${eur(Math.min(100000, Math.floor(available(state, from))) * (1 - tax))}</span>`)}</div><p class="sheet-note">${from === 'bank' ? '14 % Kapitalquote und 15 % Einlagen als Kasse bleiben als Puffer.' : from === 'insurance' ? '150 % Solvenz und ein Reservepuffer bleiben gebunden.' : to === 'private' ? 'Ausschüttung an dich. Steuern verlassen die Gruppe.' : 'Eine Kapitalzufuhr verschiebt Vermögen innerhalb deiner Gruppe.'}</p><p class="form-error" role="alert"></p><button class="primary-button" type="submit">${tax ? 'Ausschütten' : 'Kapital übertragen'} ${icon('arrow')}</button></form>`);
+}
+function offerSheet(id) {
+  const q = quotes(state).find(x => x.id === id); if (!q) return;
+  const fee = q.type === 'bond' ? .002 : q.type === 'property' ? .025 : .01;
+  const unit = q.type === 'bond' ? 100000 : q.price;
+  let details = '';
+  if (q.type === 'bond') details = `${row('Ratings · V / M / N', q.ratings.join(' / '))}${row('Effektivzins p. a.', pct(q.yield))}${row('Kupon p. a.', pct(q.coupon))}${row('Kurs / 100 € Nennwert', num(q.price * 100) + ' €')}${row('Laufzeit', `${q.term} Monate`)}${row('Ausfallwahrsch. p. a.', pct(q.pd, 2))}<p class="sheet-note">Kupons fließen laufend. Bei Fälligkeit wird der Nennwert ausgezahlt; bei Ausfall nur 40 %. Marktwerte fallen, wenn Zinsen oder Risikoaufschläge steigen. Ratings sind Einschätzungen, keine Garantie.</p>`;
+  else if (q.type === 'property') details = `${row('Kaufpreis', eur(q.price))}${row('Jahreskaltmiete', eur(q.rent))}${row('Basisleerstand', pct(q.vacancy))}${row('Instandhaltung p. a.', eur(q.price * q.maintenance))}<p class="sheet-note">Leerstand reagiert auf die Konjunktur. Mieten und laufende Kosten fließen kontinuierlich. Marktwerte schwanken. Kaufkosten 2,5 %, Verkaufskosten 4 %.</p>`;
+  else details = `${row('Investition', eur(q.price))}${row('Ertrag p. a. ab Betrieb', pct(q.yield))}${row('Bauzeit', `${q.build} Monate`)}${row('Gesamtlaufzeit', `${q.term} Monate`)}${row('Restwert am Ende', '20 %')}<p class="sheet-note">Während des Baus kein Ertrag. Bauverzug kann 6 Monate und 12 % Mehrkosten verursachen. Die Auszahlung enthält keine Tilgung. Am Ende werden 20 % Restwert ausgezahlt. Verkauf kostet 8 %.</p>`;
+  openSheet(q.name, `<div class="sheet-kicker">${q.sector} · für ${NAMES[marketOwner]}</div><div class="panel">${details}</div><form id="buy-form" data-id="${q.id}">${q.type === 'bond' ? `<label class="amount-label" for="buy-amount">Nennwert · in 10.000-€-Schritten</label><div class="amount-field"><input id="buy-amount" type="number" inputmode="numeric" min="10000" step="10000" max="1000000000" value="100000" required><span>€</span></div>` : `<input id="buy-amount" type="hidden" value="${q.price}">`}<div class="order-total">${row('Kaufkosten', pct(fee, 1))}${row('Gesamt', `<span id="buy-total">${eur((q.type === 'bond' ? unit * q.price : unit) * (1 + fee))}</span>`)}${row('Frei verfügbar', eur(available(state, marketOwner)))}</div><p class="form-error" role="alert"></p><button type="submit" class="primary-button">Für ${NAMES[marketOwner]} kaufen ${icon('plus')}</button></form>`);
+}
+function positionSheet(owner, id) {
+  const a = state.entities[owner].assets.find(x => x.id === +id); if (!a) return;
+  const value = assetValue(state, a), fee = a.type === 'bond' ? .002 : a.type === 'property' ? .04 : .08;
+  openSheet(esc(a.name), `<div class="sheet-kicker">Im Eigentum: ${NAMES[owner]}</div><div class="panel">${row('Investiert', eur(a.cost))}${row('Aktueller Marktwert', eur(value))}${row('Wertänderung', signed(value - a.cost), tone(value - a.cost))}${row('Verkaufskosten', pct(fee, 1))}${row('Verkaufserlös vor Steuer', eur(value * (1 - fee)))}</div><p class="sheet-note">Realisierte Gewinne werden zum Monatsabschluss besteuert. Laufende Ausschüttungen sind in der Wertänderung nicht enthalten.</p><p class="form-error" role="alert"></p>${button('Position verkaufen', 'sell', 'primary-button', `data-owner="${owner}" data-id="${id}"`)}`);
+}
+function reportSheet(owner = 'holding') {
+  const r = state.lastReport?.rows[owner] || state.report[owner];
+  const profit = r.income + r.investment - r.interest - r.costs - r.losses - r.tax;
+  openSheet(`${NAMES[owner]} · Abschluss`, `<p class="sheet-note">${state.lastReport ? `Letzter abgeschlossener Monat: ${state.lastReport.month}` : 'Laufender Monat · Steuern werden zum Monatsende gebucht.'}</p><div class="panel">${row('Erträge', eur(r.income))}${row('Realisierte Kursgewinne', signed(r.investment))}${row('Zinsaufwand', '−' + eur(r.interest))}${row('Betrieb & Gebühren', '−' + eur(r.costs))}${row('Schäden & Ausfälle', '−' + eur(r.losses))}${row('Steuern', '−' + eur(r.tax))}${row('Ergebnis', signed(profit), tone(profit))}</div><p class="sheet-note">Marktwertänderungen offener Anlagen verändern das Eigenkapital, aber nicht das Betriebsergebnis. Kreditrückzahlungen, Einlagen und Reservenauszahlungen sind keine Erträge oder neuen Kosten.</p>`);
+}
+function settingsSheet() {
+  openSheet('Dein Spiel', `<div class="settings-status"><span class="status-dot ${offlineReady ? '' : 'paused'}"></span><span id="offline-status">${offlineReady ? 'Offline bereit' : 'Offline-Cache wird vorbereitet …'}</span></div><div class="panel">${button(`Spieltempo <span>${state.speed}× ${icon('chevron')}</span>`, 'time', 'settings-row')}${button(`Anleitung <span>${icon('chevron')}</span>`, 'guide', 'settings-row')}${button(`Simulation & Formeln <span>${icon('chevron')}</span>`, 'model', 'settings-row')}${button(`Spielstand exportieren <span>${icon('download')}</span>`, 'export', 'settings-row')}<label class="settings-row file-label">Spielstand importieren <input id="import-file" type="file" accept=".json,application/json">${icon('plus')}</label>${button(`Neues Spiel <span>${icon('chevron')}</span>`, 'reset', 'settings-row danger')}</div>${pendingUpdate ? button('Update laden · Spielstand bleibt', 'update', 'primary-button') : ''}<p class="sheet-note">Alles bleibt auf diesem Gerät. Regelmäßig ein Backup exportieren: Das Löschen von Website-Daten entfernt auch den Spielstand.</p><p class="version">KAPITAL · v1.0 · keine Server, keine Aktien.</p>`);
+}
+function timeSheet() {
+  openSheet('Dein Tempo', `<p class="sheet-note">Standard: 1 echte Sekunde = 12 Spielminuten. Der gleiche Zeitmaßstab gilt bei geschlossener App.</p><div class="tempo-options">${[[1, 'Entspannt', '1 Monat / Stunde'], [4, 'Zügig', '1 Monat / 15 Minuten'], [12, 'Schnell', '1 Monat / 5 Minuten']].map(([speed, name, desc]) => button(`<span>${name}<small>${desc}</small></span><b>${speed}×${state.speed === speed ? ' ✓' : ''}</b>`, 'speed', `tempo-option ${state.speed === speed ? 'selected' : ''}`, `data-value="${speed}"`)).join('')}</div><p class="sheet-note">Pro Rückkehr werden maximal 7 echte Tage und 14 Spieljahre berechnet. Bei hohem Tempo greift die Jahresgrenze früher. Pause stoppt auch den Offline-Fortschritt.</p>${button(state.paused ? 'Spiel fortsetzen' : 'Spiel pausieren', 'pause', 'primary-button')}`);
+}
+function offlineSheet() {
+  if (!offline) return;
+  openSheet('Während du weg warst', `<div class="offline-summary"><span class="eyebrow">${num(offline.hours / 24)} Spieltage vergangen</span><strong class="${tone(offline.delta)}">${signed(offline.delta)}</strong><span>Veränderung des Gesamtvermögens</span></div><div class="panel">${OWNERS.map(id => row(`Kasse · ${NAMES[id]}`, signed(offline.cash[id]), tone(offline.cash[id]))).join('')}</div><p class="sheet-note">Kassenänderungen enthalten auch Kreditvergabe, Einlagen und Schadenabrechnungen. Sie entsprechen deshalb nicht dem Gewinn.${offline.capped ? ' Das Offline-Limit wurde erreicht; zusätzliche Zeit wurde nicht berechnet.' : ''}</p>${button('Weiter wirtschaften', 'dismiss-offline', 'primary-button')}`);
+}
+const HELP = {
+  'wealth-help': ['Dein Vermögensnetz', '<p>Du besitzt die Holding. Die Holding besitzt jeweils 100 % der Bank und Versicherung.</p><div class="ownership-tree"><span>Du · Privatvermögen</span><i>↓ 100 %</i><span>Holding · eigenes Kapital</span><i>↓ 100 %</i><div><span>Bank</span><span>Versicherung</span></div></div><p>Gesamtvermögen = Privatvermögen + eigenes Holdingvermögen + Eigenkapital der Bank + Eigenkapital der Versicherung. Beteiligungen werden einmal gezählt. Kundeneinlagen und Schadenreserven gehören dir nicht.</p><p>Start: 0,6 Mio. € privat, 1,4 Mio. € Holding, 2,4 Mio. € Bank, 1,6 Mio. € Versicherung.</p>'],
+  economy: ['Die Wirtschaft', '<p>Leitzins, Inflation und Wachstum folgen einem gemeinsamen Konjunkturzyklus mit zufälligen Schocks.</p><p>Hohe Zinsen erhöhen neue Kreditzinsen und Kassenverzinsung, verteuern Einlagen und senken bestehende Anleihekurse. Rezessionen treiben Kreditausfälle und Immobilienleerstand. Inflation erhöht Schadenkosten und Instandhaltung.</p><p>In Kreditkrisen verschlechtern sich Ratings und Rückversicherungspreise. Die besten Entscheidungen ändern sich mit dem Umfeld.</p>'],
+  'bank-help': ['So arbeitet deine Bank', '<p>Einlagen finanzieren Kredite. Die Bank verdient Kreditzinsen, Kontogebühren, Abschlussgebühren und Zinsen auf ihre Kasse.</p><p>Deine Einstellungen gelten für neue Kredite. Alte Kredite behalten Zins und Risiko bis zur Tilgung. Höhere Aufschläge bremsen Nachfrage; riskantere Kunden zahlen mehr, fallen häufiger aus und binden mehr Kapital.</p><p>Kapitalquote = Eigenkapital / risikogewichtete Aktiva. Unter 14,5 % entsteht kein weiteres Kreditvolumen. Ausschüttungen halten 14 % und einen Kassenpuffer ein. Liquidität = Kasse plus 85 % der Anleihewerte / (20 % der Einlagen + 10 % der Notfallschulden).</p><p>Bei Liquiditätsmangel wird ein teurer Notfallkredit gezogen. Ausfälle reduzieren Kreditbestand und Eigenkapital; ein Teil wird verwertet. Bei Zahlungsunfähigkeit oder negativem Eigenkapital wird die Bank abgewickelt.</p>'],
+  'insurance-help': ['So arbeitet deine Versicherung', '<p>Kfz-, Wohn- und Gewerbeverträge liefern laufend anteilige Prämien. Schäden treten zufällig ein: Häufigkeit folgt einer Poisson-Verteilung, Schadenhöhe einer Lognormalverteilung. Seltene Unwetter treffen viele Verträge gleichzeitig.</p><p>Ein Schaden senkt sofort das Ergebnis und erhöht die Reserven. Seine spätere Auszahlung reduziert Kasse und Reserven zugleich. Rückversicherung übernimmt den eingestellten Anteil neuer Schäden und kostet eine Prämie mit Risikoaufschlag.</p><p>Combined Ratio = erwartete Nettoschäden + Rückversicherung + Betriebskosten, geteilt durch Prämien. Unter 100 % ist das Versicherungsgeschäft vor Kapitalanlage profitabel.</p><p>Solvenz = Eigenkapital / risikobasiertem Kapitalbedarf (SCR). Reserven, Katastrophen und riskante Anlagen binden Kapital. Unter 125 % stoppt Neugeschäft; Ausschüttungen halten 150 % ein. Bestehende Verträge laufen weiter. Das Modell bündelt laufende Jahresverträge und rechnet Prämien zeitanteilig ab.</p>'],
+  guide: ['Dein erster Schritt', '<ol><li><b>Bank steuern.</b> Zinsen und Risiko bestimmen Marge, Nachfrage und Kapitalbedarf.</li><li><b>Versicherung ausbalancieren.</b> Prämien, Wachstum und Rückversicherung gegeneinander abwägen.</li><li><b>Kapital verteilen.</b> Gewinne ausschütten, Unternehmen stärken oder über den Markt investieren.</li><li><b>Zeit arbeiten lassen.</b> Fortschritt läuft beim nächsten Öffnen weiter.</li></ol><p>Fürs iPhone: Die GitHub-Seite einmal in Safari öffnen → Teilen → Zum Home-Bildschirm. Die installierte App einmal online öffnen und in Einstellungen auf „Offline bereit“ achten. Danach funktioniert sie ohne Verbindung. Eine heruntergeladene HTML-Datei allein reicht nicht.</p><p>Die Kassen bewegen sich in Spielstunden, standardmäßig alle 5 echten Sekunden. Monatsabschlüsse erscheinen nach einer echten Stunde. Das Tempo lässt sich ändern.</p>'],
+  model: ['Unter der Oberfläche', '<p>Alle Unternehmen bilanzieren getrennt. Es gibt keine automatische Rettung durch die Holding. Gesteuert wird in festen Spielstunden; Zufallsereignisse fallen täglich an. Offline wird dieselbe Simulation mit gespeichertem Zufallszustand nachgeholt.</p><p><b>Anleihen:</b> Kurs = Barwert der Monatskupons + Barwert der Tilgung. Drei fiktive Agenturen bewerten die Bonität. Jährliche Ausfallrisiken reichen von 0,04 % bei AAA bis 20 % bei CCC. Ein Emittentenausfall trifft alle gehaltenen Positionen desselben Emittenten. Der Markt bildet danach neue Emissionen ab.</p><p><b>Immobilien:</b> Miete × (1 − Leerstand) − Instandhaltung. Marktpreise reagieren auf Zinsen, Inflation, Wachstum und Schocks.</p><p><b>Projekte:</b> Erst bauen, dann Erträge; fallender Restwert, Bauverzögerungen und konjunkturabhängige Auszahlungen. Hohe Ausschüttung ist nicht gleich hohe Gesamtrendite.</p><p><b>Spielsteuern:</b> Unternehmen 24 %, privat 25 % auf positive Monatsergebnisse mit Verlustvortrag. Konzerninterne Dividenden kosten 2 %, Holding an privat 25 %. Privatverbrauch 1.500 €/Monat; Holdingkosten 600 € plus 2.000 € Gehalt an dich. Diese vereinfachten, fiktiven Regeln sind keine Abbildung des Steuerrechts.</p><p>Kein Börsenhandel, keine Echtmarktdaten, keine externen Dienste. Eine Wirtschaftssimulation mit bewusst vereinfachter Regulierung.</p>'],
+};
+function privateSheet() {
+  openSheet('Dein Privatvermögen', `<div class="balance-value">${eur(equity(state, 'private'))}</div><div class="panel">${row('Kasse', eur(state.entities.private.cash))}${row('Lebenshaltung / Monat', '1.500 €')}${row('Gehalt von Holding / Monat', '2.000 €')}${row('Einkommensteuer im Spiel', '25 %')}</div><div class="quick-actions">${button('In Holding einzahlen', 'transfer', 'soft-button', 'data-from="private" data-to="holding"')}${button('Investieren', 'go-market', 'soft-button', 'data-owner="private"')}</div>${portfolio('private')}${button('Monatsabschluss', 'report', 'soft-button full', 'data-owner="private"')}`);
+}
+function errorText(error) { const field = $('#sheet .form-error'); if (field) field.textContent = error.message; else toast(error.message); }
+
+document.addEventListener('click', event => {
+  const el = event.target.closest('[data-action]'); if (!el || el.disabled) return;
+  const { action, owner, id, from, to } = el.dataset;
+  try {
+    if (action === 'close') $('#sheet').close();
+    else if (action === 'nav') { view = el.dataset.view; render(); $('#main').scrollTop = 0; }
+    else if (action === 'go-market') { marketOwner = owner || marketOwner; portfolioOwner = marketOwner; view = 'market'; $('#sheet').close(); render(); $('#main').scrollTop = 0; }
+    else if (action === 'market-type') { marketType = el.dataset.type; render(); }
+    else if (action === 'policy') { moveTime(); setPolicy(state, owner, el.dataset.key, +el.dataset.value); save(); render(); }
+    else if (action === 'transfer') transferSheet(from, to);
+    else if (action === 'amount') { $('#transfer-amount').value = el.dataset.value; updateTransfer(); }
+    else if (action === 'offer') offerSheet(id);
+    else if (action === 'position') positionSheet(owner, id);
+    else if (action === 'sell') { moveTime(); const proceeds = sellAsset(state, owner, +id); save(); $('#sheet').close(); render(); toast(`Verkauft · ${eur(proceeds)}`); }
+    else if (action === 'settings') settingsSheet();
+    else if (action === 'private') privateSheet();
+    else if (action === 'report') reportSheet(owner);
+    else if (action === 'journal') openSheet('Journal', `<div class="panel">${state.log.map(logRow).join('')}</div>`);
+    else if (action === 'offline') offlineSheet();
+    else if (action === 'dismiss-offline') { offline = null; $('#sheet').close(); render(); }
+    else if (action === 'time') timeSheet();
+    else if (action === 'pause') { moveTime(); state.paused = !state.paused; state.lastSeen = Date.now(); save(); if ($('#sheet').open) timeSheet(); render(); }
+    else if (action === 'speed') { moveTime(); state.speed = +el.dataset.value; save(); timeSheet(); render(); }
+    else if (action === 'export') exportSave();
+    else if (action === 'recovery') openSheet('Spielstand sichern', `<p class="sheet-note">Der lokale Speicher ist nicht verfügbar oder der gespeicherte Spielstand ist beschädigt. Die vorhandenen Daten werden nicht überschrieben.</p><div class="panel">${button('Vorhandene Daten exportieren', 'export-raw', 'settings-row')}<label class="settings-row file-label">Backup importieren<input id="import-file" type="file" accept=".json,application/json">${icon('plus')}</label>${button('Mit neuem Spiel beginnen', 'reset', 'settings-row danger')}</div>`);
+    else if (action === 'export-raw') { let raw; try { raw = localStorage.getItem(KEY); } catch {} download(raw || JSON.stringify(state), 'kapital-rettung.json'); }
+    else if (action === 'reset') openSheet('Neu beginnen?', `<p class="sheet-note">Der aktuelle Spielstand wird ersetzt. Exportiere vorher ein Backup, wenn du ihn behalten möchtest.</p>${button('Backup exportieren', 'export', 'soft-button full')}${button('Spiel zurücksetzen', 'confirm-reset', 'primary-button destructive')}`);
+    else if (action === 'confirm-reset') { state = createGame(); offline = null; storageError = false; persist(); $('#sheet').close(); view = 'overview'; render(); toast('Neue Holding gegründet.'); }
+    else if (action === 'confirm-import') { state = validateSave(pendingImport); offline = catchUp(state); pendingImport = null; storageError = false; persist(); $('#sheet').close(); view = 'overview'; render(); toast('Spielstand geladen.'); }
+    else if (action === 'update' && pendingUpdate) { save(); pendingUpdate.postMessage({ type: 'SKIP_WAITING' }); }
+    else if (HELP[action]) openSheet(HELP[action][0], `<div class="prose">${HELP[action][1]}</div>`);
+  } catch (e) { errorText(e); }
+});
+let pendingImport = null;
+function updateTransfer() {
+  const from = $('#transfer-from').value, to = $('#transfer-to').value;
+  const tax = to === 'private' ? .25 : ['bank', 'insurance'].includes(from) ? .02 : 0;
+  $('#net-transfer').textContent = eur((+$('#transfer-amount').value || 0) * (1 - tax));
+}
+document.addEventListener('input', event => {
+  const el = event.target;
+  if (el.dataset.policy) {
+    const value = +el.value;
+    el.previousElementSibling.querySelector('output').textContent = el.dataset.policy === 'marketing' ? eur(value) : pct(value, ['price', 'reinsurance'].includes(el.dataset.policy) ? 0 : 1);
+  }
+  if (el.id === 'transfer-amount') updateTransfer();
+  if (el.id === 'buy-amount') {
+    const q = quotes(state).find(x => x.id === $('#buy-form').dataset.id);
+    if (q?.type === 'bond') $('#buy-total').textContent = eur((+el.value || 0) * q.price * 1.002);
+  }
+});
+document.addEventListener('change', async event => {
+  const el = event.target;
+  try {
+    if (el.dataset.policy) { moveTime(); setPolicy(state, el.dataset.owner, el.dataset.policy, +el.value); save(); render(); }
+    else if (el.id === 'transfer-from') transferSheet(el.value, $('#transfer-to').value);
+    else if (el.id === 'transfer-to') transferSheet($('#transfer-from').value, el.value);
+    else if (el.dataset.select) { if (el.dataset.select === 'marketOwner') marketOwner = el.value; else portfolioOwner = el.value; render(); }
+    else if (el.id === 'import-file' && el.files[0]) {
+      if (el.files[0].size > 2e6) throw new Error('Datei ist zu groß.');
+      pendingImport = validateSave(JSON.parse(await el.files[0].text()));
+      openSheet('Backup laden?', `<p class="sheet-note">Dieses Backup ersetzt dein aktuelles Spiel. Fortschritt seit dem Backup wird beim Laden berechnet.</p><div class="panel">${row('Gesamtvermögen', eur(wealth(pendingImport)))}${row('Spielmonat', num(pendingImport.hour / 720))}</div>${button('Aktuelles Spiel exportieren', 'export', 'soft-button full')}${button('Backup übernehmen', 'confirm-import', 'primary-button')}`);
+    }
+  } catch (e) { toast(e.message); }
+});
+document.addEventListener('submit', event => {
+  if (!['buy-form', 'transfer-form'].includes(event.target.id)) return;
+  event.preventDefault();
+  try {
+    moveTime();
+    if (event.target.id === 'transfer-form') {
+      const net = transfer(state, $('#transfer-from').value, $('#transfer-to').value, +$('#transfer-amount').value);
+      toast(`Übertragen · netto ${eur(net)}`);
+    } else { buyAsset(state, marketOwner, event.target.dataset.id, +$('#buy-amount').value); toast('Anlage gekauft.'); }
+    save(); $('#sheet').close(); render();
+  } catch (e) { errorText(e); }
+});
+$('#sheet').addEventListener('click', e => {
+  if (e.target !== $('#sheet')) return;
+  const rect = $('#sheet').getBoundingClientRect();
+  if (e.clientX < rect.left || e.clientX > rect.right || e.clientY < rect.top || e.clientY > rect.bottom) $('#sheet').close();
+});
+function download(content, name) {
+  const url = URL.createObjectURL(new Blob([content], { type: 'application/json' }));
+  const a = document.createElement('a'); a.href = url; a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+function exportSave() { moveTime(); download(JSON.stringify(state, null, 2), `kapital-${dateLabel().replaceAll(' ', '-')}.json`); }
+
+function liveUpdate() {
+  if (document.hidden) return;
+  const oldHour = state.hour;
+  catchUp(state);
+  const editing = $('#sheet').open || document.activeElement?.matches('input, select, button:active');
+  if (state.hour !== oldHour && !editing) {
+    // Animate from the previous displayed balance to the newly accrued one.
+    const counters = Object.fromEntries([...document.querySelectorAll('[data-counter]')].map(e => [e.dataset.counter, e.textContent]));
+    render();
+    for (const [key, text] of Object.entries(counters)) {
+      const el = document.querySelector(`[data-counter="${key}"]`);
+      if (!el || matchMedia('(prefers-reduced-motion: reduce)').matches) continue;
+      const start = Number(text.replace(/[^\d,−-]/g, '').replace(',', '.').replace('−', '-'));
+      const end = key === 'wealth' ? wealth(state) : state.entities[key].cash;
+      if (!Number.isFinite(start) || Math.abs(end - start) < 1) continue;
+      const t0 = performance.now();
+      const frame = t => {
+        if (!el.isConnected) return;
+        const progress = Math.min(1, (t - t0) / 4000);
+        el.textContent = eur(start + (end - start) * (1 - (1 - progress) ** 2));
+        if (progress < 1) requestAnimationFrame(frame);
+      };
+      requestAnimationFrame(frame);
+    }
+  } else if (!editing) {
+    const track = $('.time-track i'); if (track) track.style.width = `${(state.hour % 720 + state.remainder / HOUR_MS) / 720 * 100}%`;
+  }
+  if (Date.now() - lastSave > 10000) { save(); lastSave = Date.now(); }
+}
+let lastSave = Date.now();
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { catchUp(state); save(); }
+  else {
+    const result = catchUp(state);
+    if (result.elapsed > 60000 && result.hours) offline = result;
+    save(); render();
+  }
+});
+window.addEventListener('pagehide', () => { catchUp(state); save(); });
+window.addEventListener('pageshow', event => { if (event.persisted) { const r = catchUp(state); if (r.hours) offline = r; render(); } });
+render(); save();
+// Safari's gesture events also fire on iOS versions that ignore viewport zoom limits.
+document.addEventListener('gesturestart', event => event.preventDefault(), { passive: false });
+document.addEventListener('gesturechange', event => event.preventDefault(), { passive: false });
+setInterval(liveUpdate, 1000);
+if ('serviceWorker' in navigator) {
+  let reloading = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (pendingUpdate && !reloading) { reloading = true; location.reload(); }
+  });
+  navigator.serviceWorker.register('./sw.js').then(async registration => {
+    await navigator.serviceWorker.ready;
+    offlineReady = true;
+    const label = $('#offline-status'); if (label) label.textContent = 'Offline bereit';
+    if (registration.waiting && navigator.serviceWorker.controller) pendingUpdate = registration.waiting;
+    registration.addEventListener('updatefound', () => {
+      const worker = registration.installing;
+      worker.addEventListener('statechange', () => {
+        if (worker.state === 'installed' && navigator.serviceWorker.controller) { pendingUpdate = worker; toast('Neue Version verfügbar · Einstellungen öffnen.'); }
+      });
+    });
+    if (navigator.storage?.persist) navigator.storage.persist().catch(() => {});
+  }).catch(() => { const label = $('#offline-status'); if (label) label.textContent = 'Offline nicht bereit. Bitte online neu laden.'; });
+}

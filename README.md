@@ -1,3 +1,48 @@
-# Finance
+# KAPITAL
 
-Repository initialized to verify file creation, commits, and pushes.
+Ein kompaktes Idle-Spiel für das iPhone. Privatvermögen → Holding → Bank und Versicherung. Keine Aktien, keine Server, keine externen Bibliotheken.
+
+## Spielen
+
+GitHub Pages: **https://physilas.github.io/finance/**
+
+1. In Safari auf dem iPhone öffnen.
+2. Teilen → **Zum Home-Bildschirm** → Hinzufügen.
+3. Die installierte App einmal **online öffnen**. In den Einstellungen muss **Offline bereit** erscheinen.
+4. Danach ohne Internet spielen. Vor dem Flug am besten kurz im Flugmodus erneut öffnen.
+
+Der Rahmen ist auf den Bildschirm fixiert. Zoom ist deaktiviert, nur der Inhalt scrollt. Spielstände werden automatisch lokal gespeichert. Safari und die installierte Web-App können getrennte Speicher haben: Zum Wechseln Backup exportieren/importieren. Das Löschen von Website-Daten kann den Spielstand entfernen.
+
+## Tempo
+
+Standard: 5 echte Sekunden = 1 Spielstunde, 1 echte Stunde = 1 Spielmonat. 8 Stunden Abwesenheit ergeben 8 Spielmonate. Einstellbar auf 4× und 12×. Pause stoppt auch Offline-Fortschritt.
+
+Beim Öffnen wird dieselbe deterministische Simulation stundenweise nachgeholt, einschließlich Risiken, Monatsabschlüssen und Steuern. Maximal 7 echte Tage beziehungsweise 14 Spieljahre pro Rückkehr. Zusätzliche Zeit verfällt; das Limit steht auch im Spiel. Keine Hintergrundverbindung erforderlich. Gerätezeit wird verwendet; zurückgestellte Uhren erzeugen keinen negativen Fortschritt.
+
+## Simulation
+
+- **Getrennte Bilanzen:** 0,6 Mio. € privat, 1,4 Mio. € Holding, 2,4 Mio. € Bank, 1,6 Mio. € Versicherung. Beteiligungen werden im Gesamtvermögen einmal gezählt. Kundeneinlagen und Schadenreserven sind Verbindlichkeiten.
+- **Bank:** Einlagenwettbewerb, Kontogebühren, Zinskosten, Marketing, Kreditnachfrage, feste Kreditjahrgänge mit Tilgung, ratingabhängiges Risiko, Kapitalbindung, Notfallrefinanzierung. Neue Einstellungen ändern bestehende Kredite nicht.
+- **Versicherung:** Kfz, Wohnen, Gewerbe; Poisson-Schadenhäufigkeit, lognormalverteilte Schadenhöhen, korrelierte Katastrophen, inflationäre Schadenkosten, zeitversetzte Abwicklung, Quotenrückversicherung, risikobasierter Kapitalbedarf und Nachfrage mit Marktsättigung.
+- **Anleihen:** Fünf fiktive Emittenten, drei fiktive Ratingagenturen, laufende Kupons, Barwertbewertung, Zinsrisiko, bonitätsabhängige Ausfälle mit 40 % Recovery und Rückzahlung bei Fälligkeit. Emittentenausfälle betreffen sämtliche gehaltenen Positionen desselben Emittenten. Der Markt bildet danach neue Emissionen ab.
+- **Immobilien:** Wohnhaus und Gewerbehalle mit Leerstand, laufenden Mieten, Instandhaltung, Marktwertänderungen und Transaktionskosten.
+- **Projekte:** Bauphase, Verzögerungen, Mehrkosten, konjunkturabhängige Erträge, sinkender Restwert, begrenzte Laufzeit und 20 % Endauszahlung.
+- **Makroökonomie:** Gemeinsame Zins-, Inflations-, Wachstums-, Immobilien- und Kreditstresszyklen. Monatsabschlüsse trennen Erträge von Einlagen, Tilgungen und Reserveauszahlungen.
+- **Spielsteuern:** 24 % Unternehmenssteuer, 25 % private Einkommensteuer, Verlustvorträge, 2 % Konzern-Dividendensteuer, 25 % Ausschüttungssteuer an privat. Privatverbrauch 1.500 €/Monat, Holdingkosten 600 € plus 2.000 € Gehalt an den Inhaber. Bewusst fiktive, vereinfachte Regeln.
+
+Kein automatischer Kapitaltransfer oder Rettung durch die Holding. Zahlungsunfähigkeit oder negatives Eigenkapital kann zur Abwicklung einer Tochter führen. Bedienhinweise und Modellbeschreibung stehen im Spiel in den Einstellungen.
+
+## Lokal entwickeln
+
+Node.js 20.11+ genügt, `npm install` ist nicht nötig.
+
+```sh
+npm start
+npm test
+```
+
+Öffnen: http://localhost:4173/finance/
+
+Die Dateien im Repository-Root können direkt von GitHub Pages aus dem Hauptbranch veröffentlicht werden. Alle Asset-Pfade sind relativ und funktionieren im Projekt-Unterverzeichnis. `.nojekyll` verhindert Jekyll-Verarbeitung.
+
+Service Worker cacht die vollständige App. Bei neuen Releases die Cache-Version in `sw.js` erhöhen. Updates werden bewusst gemeinsam aktiviert, damit Oberfläche und Simulationsmodell zusammenpassen. Verfügbare Updates erscheinen in den Einstellungen; beim Laden bleibt der Spielstand erhalten.
