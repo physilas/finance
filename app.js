@@ -1,16 +1,22 @@
 import { createGame, catchUp, wealth, equity, quotes, assetValue, available, bankStats, insuranceStats, transfer, buyAsset, sellAsset, setPolicy, foundCompany, validateSave, runningProfit, expectedReturn, stressTest, OWNERS, NAMES, LINES, HOUR_MS } from './engine.js';
+import { bindLiveText, createLiveRenderer } from './ui.js';
 
 const $ = s => document.querySelector(s);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const eur = (v, digits = 0) => new Intl.NumberFormat('de-DE', { style: 'currency', currency: 'EUR', maximumFractionDigits: digits }).format(v);
-const compact = v => Math.abs(v) >= 1e6 ? `${(v / 1e6).toLocaleString('de-DE', { maximumFractionDigits: 2 })} Mio. €` : Math.abs(v) >= 10000 ? `${(v / 1000).toLocaleString('de-DE', { maximumFractionDigits: 0 })} Tsd. €` : eur(v);
-const pct = (v, digits = 1) => `${(v * 100).toLocaleString('de-DE', { minimumFractionDigits: digits, maximumFractionDigits: digits })} %`;
-const num = v => Math.round(v).toLocaleString('de-DE');
+const currencies = [0, 1, 2].map(digits => new Intl.NumberFormat('de-DE', { style: 'currency', currency: 'EUR', maximumFractionDigits: digits }));
+const numbers = [0, 1, 2].map(digits => new Intl.NumberFormat('de-DE', { maximumFractionDigits: digits }));
+const percents = [0, 1, 2].map(digits => new Intl.NumberFormat('de-DE', { style: 'percent', minimumFractionDigits: digits, maximumFractionDigits: digits }));
+const eur = (v, digits = 0) => currencies[digits].format(v);
+const compact = v => Math.abs(v) >= 1e6 ? `${numbers[2].format(v / 1e6)} Mio. €` : Math.abs(v) >= 10000 ? `${numbers[0].format(v / 1000)} Tsd. €` : eur(v);
+const pct = (v, digits = 1) => percents[digits].format(v);
+const num = v => numbers[0].format(v);
 const signed = v => `${v >= 0 ? '+' : '−'}${eur(Math.abs(v))}`;
 const tone = v => v >= 0 ? 'positive' : 'negative';
 const KEY = 'kapital-save-v1';
 let state, view = 'overview', marketOwner = 'holding', marketType = 'bond', portfolioOwner = 'holding';
-let offline = null, storageError = false, offlineReady = false, toastTimer, lastRender = 0, pendingUpdate = null;
+let offline = null, storageError = false, offlineReady = false, toastTimer, pendingUpdate = null;
+let liveText, renderedCompany = '', journalKey = '';
+const liveRenderer = createLiveRenderer(refreshLiveView);
 let updateRegistration = null, registrationPromise = null, updateCheck = null, updateStatus = 'idle', lastUpdateCheck = 0;
 let applyingUpdate = false, reloadNeeded = false;
 const watchedWorkers = new WeakSet();
@@ -36,8 +42,16 @@ const icons = {
 };
 const icon = (id, cls = '') => `<svg class="icon ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[id] || icons.holding}</svg>`;
 const button = (text, action, cls = '', attrs = '') => `<button class="${cls}" data-action="${action}" ${attrs}>${text}</button>`;
-const metric = (label, value, sub = '', cls = '') => `<div class="metric ${cls}"><span class="label">${label}</span><strong>${value}</strong>${sub ? `<small>${sub}</small>` : ''}</div>`;
-const row = (label, value, cls = '') => `<div class="data-row"><span>${label}</span><strong class="${cls}">${value}</strong></div>`;
+const metric = (label, value, sub = '', cls = '', key = '') => `<div class="metric ${cls}"><span class="label">${label}</span><strong ${key ? `data-live="${key}"` : ''}>${value}</strong>${sub ? `<small>${sub}</small>` : ''}</div>`;
+const row = (label, value, cls = '', key = '') => `<div class="data-row"><span ${key ? `data-live="${key}-label"` : ''}>${label}</span><strong class="${cls}" ${key ? `data-live="${key}"` : ''}>${value}</strong></div>`;
+const live = (key, value) => `<span data-live="${key}">${value}</span>`;
+const growthHint = (stats, unit) => stats.growth.blocked ? 'Kapital zu knapp · Marketing ohne Neugeschäft' : `≈ ${stats.growth.net >= 0 ? '+' : ''}${numbers[1].format(stats.growth.net)} ${unit}/Mon. · davon Werbung +${numbers[1].format(stats.growth.paid)}`;
+function goal(w) {
+  const goals = [30000, 50000, 100000, 250000, 500000, 1000000, 2500000, 5000000, 6500000, 10000000, 25000000, 50000000, 100000000];
+  const target = goals.find(t => t > w) || Math.ceil(w / 50000000) * 50000000 + 50000000;
+  const prev = [...goals].reverse().find(t => t < target) || state.history[0].wealth;
+  return { target, progress: Math.max(0, Math.min(100, (w - prev) / (target - prev) * 100)) };
+}
 function dateLabel(hour = state.hour) {
   const month = Math.floor(hour / 720), day = Math.floor(hour % 720 / 24) + 1;
   return `${String(day).padStart(2, '0')}. ${['Jan', 'Feb', 'Mär', 'Apr', 'Mai', 'Jun', 'Jul', 'Aug', 'Sep', 'Okt', 'Nov', 'Dez'][month % 12]} ${2027 + Math.floor(month / 12)}`;
@@ -62,15 +76,19 @@ try {
 marketOwner = portfolioOwner = state.entities.holding.founded ? 'holding' : 'private';
 function save() { if (!storageError) persist(); }
 function moveTime() { if (!document.hidden) catchUp(state); }
-function chart() {
+function chartData() {
   const points = [...state.history.map(p => p.wealth), wealth(state)];
   const min = Math.min(...points) * .997, max = Math.max(...points) * 1.003;
   const path = points.map((p, i) => `${i === 0 ? 'M' : 'L'}${i / Math.max(1, points.length - 1) * 320},${60 - (p - min) / Math.max(1, max - min) * 48}`).join(' ');
   const y = 60 - (points.at(-1) - min) / Math.max(1, max - min) * 48;
-  return `<svg class="wealth-chart" viewBox="0 0 320 72" role="img" aria-label="Verlauf des Gesamtvermögens seit Gründung"><defs><linearGradient id="chart-fill" x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stop-color="#d5efa0" stop-opacity=".2"/><stop offset="100%" stop-color="#d5efa0" stop-opacity="0"/></linearGradient></defs><path d="${path} L320,72 L0,72 Z" fill="url(#chart-fill)"/><path d="M0 60H320" stroke="#ffffff14" stroke-dasharray="3 5"/><path d="${path}" fill="none" stroke="#d5efa0" stroke-width="2"/><circle cx="320" cy="${y}" r="3" fill="#d5efa0"/></svg>`;
+  return { path, y };
+}
+function chart() {
+  const { path, y } = chartData();
+  return `<svg class="wealth-chart" viewBox="0 0 320 72" role="img" aria-label="Verlauf des Gesamtvermögens seit Gründung"><defs><linearGradient id="chart-fill" x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stop-color="#d5efa0" stop-opacity=".2"/><stop offset="100%" stop-color="#d5efa0" stop-opacity="0"/></linearGradient></defs><path class="chart-area" d="${path} L320,72 L0,72 Z" fill="url(#chart-fill)"/><path d="M0 60H320" stroke="#ffffff14" stroke-dasharray="3 5"/><path class="chart-line" d="${path}" fill="none" stroke="#d5efa0" stroke-width="2"/><circle cx="320" cy="${y}" r="3" fill="#d5efa0"/></svg>`;
 }
 function macroStrip() {
-  return `<button class="macro-strip" data-action="economy" aria-label="Konjunktur und Zinsen erklären"><span>Leitzins <b>${pct(state.macro.rate)}</b></span><span>Inflation <b>${pct(state.macro.inflation)}</b></span><span>Wachstum <b class="${tone(state.macro.growth)}">${pct(state.macro.growth)}</b></span></button>`;
+  return `<button class="macro-strip" data-action="economy" aria-label="Konjunktur und Zinsen erklären"><span>Leitzins <b data-live="macro-rate">${pct(state.macro.rate)}</b></span><span>Inflation <b data-live="macro-inflation">${pct(state.macro.inflation)}</b></span><span>Wachstum <b data-live="macro-growth" class="${tone(state.macro.growth)}">${pct(state.macro.growth)}</b></span></button>`;
 }
 function section(title, extra = '') { return `<div class="section-heading"><h2>${title}</h2>${extra}</div>`; }
 function offlineBanner() {
@@ -79,11 +97,8 @@ function offlineBanner() {
 }
 function overview() {
   const w = wealth(state), delta = w - state.history[0].wealth;
-  const goals = [30000, 50000, 100000, 250000, 500000, 1000000, 2500000, 5000000, 6500000, 10000000, 25000000, 50000000, 100000000];
-  const target = goals.find(t => t > w) || Math.ceil(w / 50000000) * 50000000 + 50000000;
-  const prev = [...goals].reverse().find(t => t < target) || state.history[0].wealth;
-  const progress = Math.max(0, Math.min(100, (w - prev) / (target - prev) * 100));
-  return `${offlineBanner()}<section class="hero"><div class="hero-top"><span>Dein Gesamtvermögen</span>${button(icon('info'), 'wealth-help', 'icon-button', 'aria-label="Vermögen verstehen"')}</div><div class="hero-value" data-counter="wealth">${eur(w)}</div><div class="hero-change">${signed(delta)} <span>seit Gründung</span></div>${chart()}<div class="hero-bottom"><span>Nächstes Ziel <b>${compact(target)}</b></span><span>${Math.round(progress)} %</span></div><div class="progress"><i style="width:${progress}%"></i></div></section>
+  const { target, progress } = goal(w);
+  return `${offlineBanner()}<section class="hero"><div class="hero-top"><span>Dein Gesamtvermögen</span>${button(icon('info'), 'wealth-help', 'icon-button', 'aria-label="Vermögen verstehen"')}</div><div class="hero-value" data-live="wealth">${eur(w)}</div><div class="hero-change">${live('wealth-change', signed(delta))} <span>seit Gründung</span></div>${chart()}<div class="hero-bottom"><span>Nächstes Ziel <b data-live="goal-target">${compact(target)}</b></span><span data-live="goal-progress">${Math.round(progress)} %</span></div><div class="progress"><i style="width:${progress}%"></i></div></section>
     ${macroStrip()}
     ${section('Dein Unternehmensnetz', '<span class="eyebrow">100 % in deiner Hand</span>')}
     <div class="entity-grid">${OWNERS.map(id => entityCard(id)).join('')}</div>
@@ -95,17 +110,17 @@ function overview() {
 function entityCard(id) {
   const e = state.entities[id], value = equity(state, id);
   const tag = id === 'private' ? 'Job + Kapitalerträge' : !e.founded ? 'Noch nicht gegründet' : e.closed ? 'Abgewickelt · neu starten' : id === 'holding' ? 'Muttergesellschaft' : id === 'bank' ? `${num(state.bank.clients)} Konten` : `${num(insuranceStats(state).clients)} Verträge`;
-  return `<button class="entity-card ${e.closed ? 'closed' : ''}" data-action="${id === 'private' ? 'private' : 'nav'}" data-view="${id}"><span class="entity-top">${icon(id)}${icon('chevron')}</span><span class="label">${NAMES[id]}</span><strong>${compact(value)}</strong><small>${tag}</small></button>`;
+  return `<button class="entity-card ${e.closed ? 'closed' : ''}" data-action="${id === 'private' ? 'private' : 'nav'}" data-view="${id}"><span class="entity-top">${icon(id)}${icon('chevron')}</span><span class="label">${NAMES[id]}</span><strong data-live="card-${id}">${compact(value)}</strong><small data-live="tag-${id}">${tag}</small></button>`;
 }
 function entityHead(id, label) {
   const e = state.entities[id];
-  return `<div class="page-title"><div><span class="eyebrow">${label}</span><h1>${NAMES[id]}</h1></div><span class="entity-badge">${icon(id)}</span></div><section class="balance-panel"><span class="label">${id === 'private' ? 'Nettovermögen' : 'Eigenkapital'}</span><div class="balance-value">${eur(equity(state, id))}</div><div class="balance-sub"><span>Kasse <b data-counter="${id}">${eur(e.cash)}</b></span><span class="${tone(runningProfit(state, id))}">${signed(runningProfit(state, id))}<small> laufender Monat¹</small></span></div></section>${e.closed ? '<div class="warning">Abgewickelt. Die Beteiligung ist verloren.</div>' : ''}`;
+  return `<div class="page-title"><div><span class="eyebrow">${label}</span><h1>${NAMES[id]}</h1></div><span class="entity-badge">${icon(id)}</span></div><section class="balance-panel"><span class="label">${id === 'private' ? 'Nettovermögen' : 'Eigenkapital'}</span><div class="balance-value" data-live="entity-equity">${eur(equity(state, id))}</div><div class="balance-sub"><span>Kasse <b data-live="entity-cash">${eur(e.cash)}</b></span><span>${live('entity-profit', signed(runningProfit(state, id)))}<small> laufender Monat¹</small></span></div></section>`;
 }
 function holding() {
   if (!state.entities.holding.founded) return foundationView('holding');
   const subsidiaries = Math.max(0, equity(state, 'bank')) + Math.max(0, equity(state, 'insurance'));
   return `${entityHead('holding', 'Deine Schaltzentrale')}
-    <div class="metrics two">${metric('Beteiligungen', compact(subsidiaries), 'Bank + Versicherung')}${metric('Frei verfügbar', compact(available(state, 'holding')), 'für Kapital & Anlagen')}</div>
+    <div class="metrics two">${metric('Beteiligungen', compact(subsidiaries), 'Bank + Versicherung', '', 'holding-subsidiaries')}${metric('Frei verfügbar', compact(available(state, 'holding')), 'für Kapital & Anlagen', '', 'holding-free')}</div>
     ${section('Kapitalallokation')}
     <div class="panel">${OWNERS.filter(x => x !== 'holding').map(id => `<button class="capital-row" data-action="${state.entities[id].founded && !state.entities[id].closed ? 'transfer' : 'nav'}" data-view="${id}" data-from="holding" data-to="${id}"><span class="mini-icon">${icon(id)}</span><span>${id === 'private' ? 'An dich ausschütten' : `${NAMES[id]} ${state.entities[id].founded && !state.entities[id].closed ? 'kapitalisieren' : 'gründen'}`}<small>${id === 'private' ? '25 % Ausschüttungssteuer' : state.entities[id].founded && !state.entities[id].closed ? 'Eigenkapital zuführen' : `Ab ${id === 'bank' ? '20.000' : '10.000'} € Eigenkapital`}</small></span>${icon('arrow')}</button>`).join('')}</div>
     <div class="quick-actions">${button('Privatkapital einzahlen', 'transfer', 'soft-button', 'data-from="private" data-to="holding"')}${button(`${icon('plus')} Anlage kaufen`, 'go-market', 'soft-button', 'data-owner="holding"')}</div>
@@ -117,35 +132,35 @@ function bank() {
   const b = bankStats(state), p = state.bank.policy;
   const warn = !state.entities.bank.closed && (b.capitalRatio < .14 || b.liquidity < 1);
   return `${entityHead('bank', 'Einlagen → Kredite → Zinsmarge')}${macroStrip()}
-    ${warn ? '<div class="warning">Kapital oder Liquidität knapp. Ausschüttung gesperrt.</div>' : ''}
-    <div class="metrics two">${metric('Kapitalquote', pct(b.capitalRatio), 'Ziel ≥ 14 %', b.capitalRatio < .14 ? 'negative' : '')}${metric('Liquidität', pct(b.liquidity, 0), 'Ziel ≥ 100 %', b.liquidity < 1 ? 'negative' : '')}</div>
+    <div class="warning" data-company-warning ${warn ? '' : 'hidden'}>Kapital oder Liquidität knapp. Ausschüttung gesperrt.</div>
+    <div class="metrics two">${metric('Kapitalquote', pct(b.capitalRatio), 'Ziel ≥ 14 %', b.capitalRatio < .14 ? 'negative' : '', 'bank-capital')}${metric('Liquidität', pct(b.liquidity, 0), 'Ziel ≥ 100 %', b.liquidity < 1 ? 'negative' : '', 'bank-liquidity')}</div>
     ${section('Steuerung', button(icon('info'), 'bank-help', 'icon-button', 'aria-label="Bankmodell erklären"'))}
-    <div class="panel controls">${range('bank', 'depositRate', 'Einlagenzins', p.depositRate, 0, .08, .001, pct(p.depositRate), 'Höher = mehr Einlagen, höhere Zinskosten')}${range('bank', 'spread', 'Kreditaufschlag', p.spread, .015, .1, .001, pct(p.spread), 'Höher = mehr Marge, weniger Nachfrage')}
+    <div class="panel controls">${range('bank', 'depositRate', 'Einlagenzins', p.depositRate, 0, .08, .0001, pct(p.depositRate, 2), 'Höher = mehr Einlagen, höhere Zinskosten')}${range('bank', 'spread', 'Kreditaufschlag', p.spread, .015, .1, .0001, pct(p.spread, 2), 'Höher = mehr Marge, weniger Nachfrage')}
     <div class="control"><div class="control-label"><label>Kreditrisiko</label></div>${segmented('risk', ['Defensiv', 'Balance', 'Offensiv'], p.risk, 'bank')}<small>Neugeschäft · Risiko, Nachfrage und Kapitalbedarf</small></div>
-    ${range('bank', 'marketing', 'Marketing / Monat', p.marketing, 0, Math.min(30000, Math.max(500, Math.ceil(state.bank.clients * 20 / 50) * 50, p.marketing)), 50, eur(p.marketing), 'Kundengewinnung für Konten und Kredite')}</div>
-    ${section('Bilanz', button('Details', 'bank-help', 'text-button'))}<div class="panel">${row('Kundeneinlagen', compact(state.bank.deposits))}${row('Kreditbestand', compact(b.loans))}${row('Zinsmarge', pct(b.margin))}${row('Notfallkredit', eur(state.entities.bank.debt))}${row('Ausschüttbar', compact(available(state, 'bank')))}</div>
+    ${range('bank', 'marketing', 'Marketing / Monat', p.marketing, 0, Math.min(30000, Math.max(500, Math.ceil(state.bank.clients * 20 / 50) * 50, p.marketing)), 1, eur(p.marketing), growthHint(b, 'Konten'))}</div>
+    ${section('Bilanz', button('Details', 'bank-help', 'text-button'))}<div class="panel">${row('Kundeneinlagen', compact(state.bank.deposits), '', 'bank-deposits')}${row('Kreditbestand', compact(b.loans), '', 'bank-loans')}${row('Zinsmarge', pct(b.margin), '', 'bank-margin')}${row('Notfallkredit', eur(state.entities.bank.debt), '', 'bank-debt')}${row('Ausschüttbar', compact(available(state, 'bank')), '', 'bank-free')}</div>
     <div class="quick-actions">${button('An Holding ausschütten', 'transfer', 'soft-button', 'data-from="bank" data-to="holding"')}${button('Anlagen', 'go-market', 'soft-button', 'data-owner="bank"')}</div>${portfolio('bank')}${reportBlock('bank')}`;
 }
 function insurance() {
   if (!state.entities.insurance.founded || state.entities.insurance.closed) return foundationView('insurance');
   const i = insuranceStats(state), p = state.insurance.policy;
   return `${entityHead('insurance', 'Risiko zeichnen. Reserven halten.')}
-    ${i.solvency < 1.25 && !state.entities.insurance.closed ? '<div class="warning">Neugeschäft gestoppt. Mehr Eigenkapital erforderlich.</div>' : ''}
-    <div class="metrics two">${metric('Solvenz', pct(i.solvency, 0), 'Ziel ≥ 150 %', i.solvency < 1.5 ? 'negative' : '')}${metric('Combined Ratio', pct(i.combined), 'Erwartung · unter 100 % profitabel', i.combined > 1 ? 'negative' : '')}</div>
+    <div class="warning" data-company-warning ${i.growth.blocked ? '' : 'hidden'}>Neugeschäft gestoppt. Mehr Eigenkapital erforderlich.</div>
+    <div class="metrics two">${metric('Solvenz', pct(i.solvency, 0), 'Ziel ≥ 150 %', i.solvency < 1.5 ? 'negative' : '', 'insurance-solvency')}${metric('Combined Ratio', pct(i.combined), 'Erwartung · unter 100 % profitabel', i.combined > 1 ? 'negative' : '', 'insurance-combined')}</div>
     ${section('Underwriting', button(icon('info'), 'insurance-help', 'icon-button', 'aria-label="Versicherungsmodell erklären"'))}
-    <div class="panel controls">${range('insurance', 'price', 'Prämienniveau', p.price, .8, 1.6, .01, pct(p.price, 0), 'Höher = mehr Ertrag, weniger Wachstum')}${range('insurance', 'reinsurance', 'Rückversicherung', p.reinsurance, 0, .9, .05, pct(p.reinsurance, 0), 'Gibt Schadenrisiko gegen laufende Kosten ab')}
+    <div class="panel controls">${range('insurance', 'price', 'Prämienniveau', p.price, .8, 1.6, .01, pct(p.price, 0), 'Höher = mehr Ertrag, weniger Wachstum')}${range('insurance', 'reinsurance', 'Rückversicherung', p.reinsurance, 0, .9, .01, pct(p.reinsurance, 0), 'Gibt Schadenrisiko gegen laufende Kosten ab')}
     <div class="control"><div class="control-label"><label>Neugeschäft</label></div>${segmented('mix', ['Privatkunden', 'Gemischt', 'Gewerbe'], p.mix, 'insurance')}<small>Gewerbe: größere Prämien und größere Einzelschäden</small></div>
-    ${range('insurance', 'marketing', 'Marketing / Monat', p.marketing, 0, Math.min(30000, Math.max(500, Math.ceil(i.premium / 12 * .4 / 50) * 50, p.marketing)), 50, eur(p.marketing), 'Mehr Nachfrage bei tragfähigen Preisen')}</div>
-    ${section('Risikobuch')}<div class="panel">${LINES.map((l, idx) => row(`${l.name} · ${num(state.insurance.clients[idx])} Verträge`, `${eur(l.premium * p.price)} / J.`)).join('')}${row('Jahresprämien', compact(i.premium))}${row('Schadenreserven', compact(state.insurance.reserves))}${row('Kapitalbedarf · SCR', compact(i.scr))}</div>
+    ${range('insurance', 'marketing', 'Marketing / Monat', p.marketing, 0, Math.min(30000, Math.max(500, Math.ceil(i.premium / 12 * .4 / 50) * 50, p.marketing)), 1, eur(p.marketing), growthHint(i, 'Verträge'))}</div>
+    ${section('Risikobuch')}<div class="panel">${LINES.map((l, idx) => row(`${l.name} · ${num(state.insurance.clients[idx])} Verträge`, `${eur(l.premium * p.price)} / J.`, '', `insurance-line-${idx}`)).join('')}${row('Jahresprämien', compact(i.premium), '', 'insurance-premium')}${row('Schadenreserven', compact(state.insurance.reserves), '', 'insurance-reserves')}${row('Kapitalbedarf · SCR', compact(i.scr), '', 'insurance-scr')}</div>
     <div class="quick-actions">${button('An Holding ausschütten', 'transfer', 'soft-button', 'data-from="insurance" data-to="holding"')}${button('Anlagen', 'go-market', 'soft-button', 'data-owner="insurance"')}</div>${portfolio('insurance')}${reportBlock('insurance')}`;
 }
 function foundationView(id) {
   const holding = id === 'holding', cost = holding ? 500 : id === 'bank' ? 20000 : 10000;
   const ready = holding ? state.entities.private.cash >= cost : state.entities.holding.founded && state.entities.holding.cash >= cost;
-  return `<div class="page-title"><div><span class="eyebrow">${state.entities[id].closed ? 'Ein neuer Anlauf' : 'Von Anfang an'}</span><h1>${NAMES[id]}</h1></div><span class="entity-badge">${icon(id)}</span></div><section class="foundation-card"><span class="foundation-icon">${icon(id)}</span><h2>${holding ? 'Dein erster Baustein.' : id === 'bank' ? 'Aus klein wird Bank.' : 'Risiko wird Geschäft.'}</h2><p>${holding ? 'Gründe deine Holding. Sie hält später deine Unternehmen und bündelt dein Kapital.' : id === 'bank' ? 'Eine kleine Bank mit 18 Konten, 90.000 € Einlagen und 70.000 € Krediten. Du steuerst Risiko, Marge und Wachstum.' : 'Starte mit 21 Verträgen. Prämien finanzieren Schäden, Rückversicherung federt Risiken ab.'}</p><div class="panel">${row(holding ? 'Gründungskosten' : 'Benötigtes Eigenkapital', eur(cost))}${row(holding ? 'Dein Privatkapital' : 'Kasse der Holding', eur(state.entities[holding ? 'private' : 'holding'].cash))}</div>${button(holding ? 'Für 500 € gründen' : `Mit ${eur(cost)} gründen`, 'found', 'primary-button', `data-id="${id}" ${ready ? '' : 'disabled'}`)}${!holding && state.entities.holding.founded ? button('Privatkapital in Holding einzahlen', 'transfer', 'soft-button full', 'data-from="private" data-to="holding"') : !holding ? button('Zuerst Holding gründen', 'nav', 'soft-button full', 'data-view="holding"') : ''}<p class="footnote">${holding ? 'Einkommen aus deinem Job: 2.400 €/Monat. Nach Lebenshaltung und Spielsteuer sparst du anfangs 675 €/Monat.' : 'Das Startkapital wird übertragen, nicht ausgegeben. Vereinfachte Gründungsgrenzen für das Spiel.'}</p></section>`;
+  return `<div class="page-title"><div><span class="eyebrow">${state.entities[id].closed ? 'Ein neuer Anlauf' : 'Von Anfang an'}</span><h1>${NAMES[id]}</h1></div><span class="entity-badge">${icon(id)}</span></div><section class="foundation-card"><span class="foundation-icon">${icon(id)}</span><h2>${holding ? 'Dein erster Baustein.' : id === 'bank' ? 'Aus klein wird Bank.' : 'Risiko wird Geschäft.'}</h2><p>${holding ? 'Gründe deine Holding. Sie hält später deine Unternehmen und bündelt dein Kapital.' : id === 'bank' ? 'Eine kleine Bank mit 18 Konten, 90.000 € Einlagen und 70.000 € Krediten. Du steuerst Risiko, Marge und Wachstum.' : 'Starte mit 21 Verträgen. Prämien finanzieren Schäden, Rückversicherung federt Risiken ab.'}</p><div class="panel">${row(holding ? 'Gründungskosten' : 'Benötigtes Eigenkapital', eur(cost))}${row(holding ? 'Dein Privatkapital' : 'Kasse der Holding', eur(state.entities[holding ? 'private' : 'holding'].cash), '', 'foundation-funds')}</div>${button(holding ? 'Für 500 € gründen' : `Mit ${eur(cost)} gründen`, 'found', 'primary-button', `data-id="${id}" ${ready ? '' : 'disabled'}`)}${!holding && state.entities.holding.founded ? button('Privatkapital in Holding einzahlen', 'transfer', 'soft-button full', 'data-from="private" data-to="holding"') : !holding ? button('Zuerst Holding gründen', 'nav', 'soft-button full', 'data-view="holding"') : ''}<p class="footnote">${holding ? 'Einkommen aus deinem Job: 2.400 €/Monat. Nach Lebenshaltung und Spielsteuer sparst du anfangs 675 €/Monat.' : 'Das Startkapital wird übertragen, nicht ausgegeben. Vereinfachte Gründungsgrenzen für das Spiel.'}</p></section>`;
 }
 function range(owner, key, label, value, min, max, step, formatted, hint) {
-  return `<div class="control"><div class="control-label"><label for="${owner}-${key}">${label}</label><output for="${owner}-${key}">${formatted}</output></div><input id="${owner}-${key}" type="range" min="${min}" max="${max}" step="${step}" value="${value}" data-policy="${key}" data-owner="${owner}" ${state.entities[owner].closed ? 'disabled' : ''}><small>${hint}</small></div>`;
+  return `<div class="control"><div class="control-label"><label for="${owner}-${key}">${label}</label><output for="${owner}-${key}">${formatted}</output></div><input id="${owner}-${key}" type="range" min="${min}" max="${max}" step="${step}" value="${value}" data-policy="${key}" data-owner="${owner}" ${state.entities[owner].closed ? 'disabled' : ''}><small ${key === 'marketing' ? `data-live="${owner}-growth"` : ''}>${hint}</small></div>`;
 }
 function segmented(key, labels, selected, owner) {
   return `<div class="segmented">${labels.map((l, idx) => `<button class="${idx === selected ? 'selected' : ''}" data-action="policy" data-owner="${owner}" data-key="${key}" data-value="${idx}" aria-pressed="${idx === selected}" ${state.entities[owner].closed ? 'disabled' : ''}>${l}</button>`).join('')}</div>`;
@@ -154,7 +169,7 @@ function ownerSelect(value, key) { return `<select data-select="${key}" aria-lab
 function market() {
   const offers = quotes(state).filter(q => q.type === marketType);
   return `<div class="page-title"><div><span class="eyebrow">Kapital sucht Rendite</span><h1>Investieren</h1></div><span class="entity-badge">${icon('market')}</span></div>
-    ${macroStrip()}<div class="market-owner"><span>Kaufen für ${ownerSelect(marketOwner, 'marketOwner')}</span><span class="available"><small>Frei verfügbar</small><b>${compact(available(state, marketOwner))}</b></span></div>
+    ${macroStrip()}<div class="market-owner"><span>Kaufen für ${ownerSelect(marketOwner, 'marketOwner')}</span><span class="available"><small>Frei verfügbar</small><b data-live="market-free">${compact(available(state, marketOwner))}</b></span></div>
     <div class="segmented type-tabs">${[['bond', 'Anleihen'], ['property', 'Immobilien'], ['project', 'Projekte']].map(([id, label]) => button(label, 'market-type', id === marketType ? 'selected' : '', `data-type="${id}" aria-pressed="${id === marketType}"`)).join('')}</div>
     <div class="offer-list">${offers.map(q => `<button class="offer-card" data-action="offer" data-id="${q.id}"><span class="offer-main"><span class="asset-symbol">${icon(q.type)}</span><span><strong>${q.name}</strong><small>${q.sector}</small></span><span class="offer-return"><b>${pct(q.type === 'bond' ? q.yield : q.type === 'property' ? (q.rent * (1 - q.vacancy) - q.price * q.maintenance) / q.price : q.yield)}</b><small>${q.type === 'bond' ? 'Effektiv p. a.' : q.type === 'property' ? 'Netto vor Steuer' : 'ab Betrieb p. a.'}</small></span></span><span class="offer-bottom">${q.type === 'bond' ? `<span class="rating">${q.ratings[0]} <span>V</span> · ${q.ratings[1]} <span>M</span> · ${q.ratings[2]} <span>N</span></span><span>${q.term / 12} Jahre ${icon('chevron')}</span>` : `<span>${eur(q.price)}${q.type === 'project' ? ` · ${q.build} Mon. Bau` : ''}</span><span>Details ${icon('chevron')}</span>`}</span></button>`).join('')}</div>
     ${button(`Renditen vergleichen ${icon('arrow')}`, 'compare', 'soft-button full')}<p class="footnote">${marketType === 'bond' ? 'V · Veritas, M · Meridian, N · Nord. Fiktive Ratingagenturen.' : marketType === 'property' ? 'Mieten schwanken mit Leerstand und Konjunktur.' : 'Bauzeit, Kostenüberschreitungen und Restwert beachten.'}</p>
@@ -162,12 +177,13 @@ function market() {
 }
 function portfolio(id, bare = false) {
   const assets = state.entities[id].assets;
-  return `${bare ? '' : section('Anlagen', `<span class="eyebrow">${assets.length} Positionen</span>`)}<div class="panel">${assets.length ? assets.map(a => `<button class="asset-row" data-action="position" data-owner="${id}" data-id="${a.id}"><span class="mini-icon">${icon(a.type)}</span><span>${esc(a.name)}<small>${a.type === 'bond' ? `${pct(a.coupon)} Kupon · ${Math.ceil(a.remaining / 720)} Mon.` : a.type === 'property' ? 'Mieteinnahmen' : sProjectStatus(a)}</small></span><span><b>${compact(assetValue(state, a))}</b><small class="${tone(assetValue(state, a) - a.cost)}">${signed(assetValue(state, a) - a.cost)}</small></span>${icon('chevron')}</button>`).join('') : `<div class="empty">${icon('market')}<span>Noch kein Kapital investiert.</span>${button('Markt öffnen', 'go-market', 'text-button', `data-owner="${id}"`)}</div>`}</div>`;
+  return `<div class="portfolio" data-owner="${id}" data-bare="${bare}" data-positions="${assets.map(a => a.id).join(',')}">${bare ? '' : section('Anlagen', `<span class="eyebrow">${assets.length} Positionen</span>`)}<div class="panel">${assets.length ? assets.map(a => `<button class="asset-row" data-action="position" data-owner="${id}" data-id="${a.id}"><span class="mini-icon">${icon(a.type)}</span><span>${esc(a.name)}<small data-live="asset-${a.id}-meta">${assetMeta(a)}</small></span><span><b data-live="asset-${a.id}-value">${compact(assetValue(state, a))}</b><small data-live="asset-${a.id}-change" class="${tone(assetValue(state, a) - a.cost)}">${signed(assetValue(state, a) - a.cost)}</small></span>${icon('chevron')}</button>`).join('') : `<div class="empty">${icon('market')}<span>Noch kein Kapital investiert.</span>${button('Markt öffnen', 'go-market', 'text-button', `data-owner="${id}"`)}</div>`}</div></div>`;
 }
+function assetMeta(a) { return a.type === 'bond' ? `${pct(a.coupon)} Kupon · ${Math.ceil(a.remaining / 720)} Mon.` : a.type === 'property' ? 'Mieteinnahmen' : sProjectStatus(a); }
 function sProjectStatus(a) { return state.hour - a.bought < a.build * 720 ? `Bau · noch ${Math.ceil(a.build - (state.hour - a.bought) / 720)} Monate` : 'In Betrieb'; }
 function reportBlock(id) {
   const r = state.lastReport?.rows[id];
-  return `${section('Monatsabschluss', button('Bilanz öffnen', 'report', 'text-button', `data-owner="${id}"`))}<div class="panel">${r ? row(`Monat ${state.lastReport.month} · nach Steuer`, signed(r.profit), tone(r.profit)) : '<div class="empty small">Der erste Abschluss folgt nach einem Spielmonat.</div>'}</div><p class="footnote">¹ Laufendes Ergebnis vor Monatssteuer. Einlagen sind kein Ertrag.</p>`;
+  return `<div class="report-section" data-owner="${id}" data-month="${state.lastReport?.month || 0}">${section('Monatsabschluss', button('Bilanz öffnen', 'report', 'text-button', `data-owner="${id}"`))}<div class="panel">${r ? row(`Monat ${state.lastReport.month} · nach Steuer`, signed(r.profit), tone(r.profit)) : '<div class="empty small">Der erste Abschluss folgt nach einem Spielmonat.</div>'}</div><p class="footnote">¹ Laufendes Ergebnis vor Monatssteuer. Einlagen sind kein Ertrag.</p></div>`;
 }
 function logRow(l) { return `<div class="log-row"><span class="log-dot ${l.kind}"></span><span>${esc(l.text)}<small>${dateLabel(l.hour)}</small></span></div>`; }
 function render() {
@@ -177,8 +193,99 @@ function render() {
   $('#app').innerHTML = `<div class="shell"><header><button class="brand" data-action="nav" data-view="overview" aria-label="Zur Übersicht"><span class="brand-mark">K</span><span>KAPITAL<small>DEINE HOLDING.</small></span></button><div class="header-right"><span class="date">${dateLabel()}</span>${button(icon('settings'), 'settings', 'icon-button', 'aria-label="Einstellungen"')}</div></header>
     <main id="main">${storageError ? `<button class="warning" data-action="recovery">Speicherproblem · Backup & Wiederherstellung öffnen</button>` : ''}${content}</main>
     <div class="bottom-dock"><div class="clock-bar"><button class="clock-main" data-action="time"><span class="status-dot ${state.paused ? 'paused' : ''}"></span><span>${state.paused ? 'PAUSIERT' : 'LIVE'}${state.speed > 1 ? ` · ${state.speed}×` : ''}</span><span class="clock-hint">${state.paused ? 'Auch offline angehalten' : `1 Monat ≈ ${60 / state.speed} Min.`}</span></button>${button(icon(state.paused ? 'play' : 'pause'), 'pause', 'icon-button', `aria-label="${state.paused ? 'Fortsetzen' : 'Pausieren'}"`)}</div><div class="time-track"><i style="width:${monthProgress}%"></i></div><nav aria-label="Hauptnavigation">${[['overview', 'Vermögen'], ['holding', 'Holding'], ['bank', 'Bank'], ['insurance', 'Versicherung'], ['market', 'Markt']].map(([id, name]) => `<button class="nav-item ${view === id ? 'active' : ''}" data-action="nav" data-view="${id}" ${view === id ? 'aria-current="page"' : ''}>${icon(id)}<span>${name}</span></button>`).join('')}</nav></div></div>`;
-  lastRender = Date.now();
   $('#main').scrollTop = scroll;
+  liveText = bindLiveText($('#main'));
+  renderedCompany = companyState();
+  journalKey = `${state.log[0]?.hour}|${state.log[0]?.text}`;
+}
+function companyState() { return ['holding', 'bank', 'insurance'].includes(view) ? `${state.entities[view].founded}:${state.entities[view].closed}` : ''; }
+function refreshLiveView({ interacting = false } = {}) {
+  if ($('#sheet').open || !liveText) return;
+  // Structural transitions are rare (e.g. a closure); never rebuild during a gesture.
+  if (companyState() !== renderedCompany && !interacting) { render(); return; }
+  const write = liveText.text;
+  const date = $('.date'); if (date && date.textContent !== dateLabel()) date.textContent = dateLabel();
+  const track = $('.time-track i'); if (track) track.style.width = `${(state.hour % 720 + state.remainder / HOUR_MS) / 720 * 100}%`;
+  write('macro-rate', pct(state.macro.rate)); write('macro-inflation', pct(state.macro.inflation)); write('macro-growth', pct(state.macro.growth), tone(state.macro.growth));
+  if (view === 'overview') {
+    const w = wealth(state), target = goal(w);
+    write('wealth', eur(w)); write('wealth-change', signed(w - state.history[0].wealth));
+    write('goal-target', compact(target.target)); write('goal-progress', `${Math.round(target.progress)} %`);
+    const progress = $('.hero .progress i'); if (progress) progress.style.width = `${target.progress}%`;
+    for (const id of OWNERS) {
+      const e = state.entities[id];
+      write(`card-${id}`, compact(equity(state, id)));
+      if (id === 'bank' || id === 'insurance') write(`tag-${id}`, !e.founded ? 'Noch nicht gegründet' : e.closed ? 'Abgewickelt · neu starten' : id === 'bank' ? `${num(state.bank.clients)} Konten` : `${num(insuranceStats(state).clients)} Verträge`);
+      $(`.entity-card[data-view="${id}"]`)?.classList.toggle('closed', e.closed);
+    }
+    if (!interacting) {
+      const { path, y } = chartData();
+      $('.chart-area')?.setAttribute('d', `${path} L320,72 L0,72 Z`);
+      $('.chart-line')?.setAttribute('d', path); $('.wealth-chart circle')?.setAttribute('cy', y);
+      const latest = `${state.log[0]?.hour}|${state.log[0]?.text}`;
+      if (latest !== journalKey) { $('.log-preview').innerHTML = state.log.slice(0, 3).map(logRow).join(''); journalKey = latest; }
+    }
+  }
+  if (['holding', 'bank', 'insurance'].includes(view)) {
+    write('entity-equity', eur(equity(state, view))); write('entity-cash', eur(state.entities[view].cash));
+    write('entity-profit', signed(runningProfit(state, view)), tone(runningProfit(state, view)));
+    const funds = state.entities[view === 'holding' ? 'private' : 'holding'].cash;
+    write('foundation-funds', eur(funds));
+    const found = $('#main [data-action="found"]');
+    if (found) found.disabled = funds < (view === 'holding' ? 500 : view === 'bank' ? 20000 : 10000) || (view !== 'holding' && !state.entities.holding.founded);
+  }
+  if (view === 'holding') {
+    write('holding-subsidiaries', compact(Math.max(0, equity(state, 'bank')) + Math.max(0, equity(state, 'insurance'))));
+    write('holding-free', compact(available(state, 'holding')));
+  }
+  if (view === 'bank') {
+    const b = bankStats(state);
+    write('bank-capital', pct(b.capitalRatio), b.capitalRatio < .14 ? 'negative' : '');
+    write('bank-liquidity', pct(b.liquidity, 0), b.liquidity < 1 ? 'negative' : '');
+    write('bank-deposits', compact(state.bank.deposits)); write('bank-loans', compact(b.loans));
+    write('bank-margin', pct(b.margin)); write('bank-debt', eur(state.entities.bank.debt)); write('bank-free', compact(b.free));
+    write('bank-growth', growthHint(b, 'Konten'));
+    if (!interacting && $('[data-company-warning]')) $('[data-company-warning]').hidden = !(b.capitalRatio < .14 || b.liquidity < 1);
+  }
+  if (view === 'insurance') {
+    const i = insuranceStats(state);
+    write('insurance-solvency', pct(i.solvency, 0), i.solvency < 1.5 ? 'negative' : '');
+    write('insurance-combined', pct(i.combined), i.combined > 1 ? 'negative' : '');
+    write('insurance-premium', compact(i.premium)); write('insurance-reserves', compact(state.insurance.reserves));
+    write('insurance-scr', compact(i.scr)); write('insurance-growth', growthHint(i, 'Verträge'));
+    LINES.forEach((line, idx) => {
+      write(`insurance-line-${idx}-label`, `${line.name} · ${num(state.insurance.clients[idx])} Verträge`);
+      write(`insurance-line-${idx}`, `${eur(line.premium * state.insurance.policy.price)} / J.`);
+    });
+    if (!interacting && $('[data-company-warning]')) $('[data-company-warning]').hidden = !i.growth.blocked;
+  }
+  if (view === 'market') {
+    write('market-free', compact(available(state, marketOwner)));
+    for (const q of quotes(state)) {
+      const card = $(`.offer-card[data-id="${q.id}"]`); if (!card) continue;
+      const value = pct(q.type === 'bond' ? q.yield : q.type === 'property' ? (q.rent * (1 - q.vacancy) - q.price * q.maintenance) / q.price : q.yield);
+      if (card.querySelector('.offer-return b').textContent !== value) card.querySelector('.offer-return b').textContent = value;
+      const bottom = card.querySelector('.offer-bottom>span');
+      const label = q.type === 'bond' ? `${q.ratings[0]} V · ${q.ratings[1]} M · ${q.ratings[2]} N` : `${eur(q.price)}${q.type === 'project' ? ` · ${q.build} Mon. Bau` : ''}`;
+      if (bottom.textContent !== label) bottom.textContent = label;
+    }
+  }
+  if (!interacting) refreshLiveSections();
+}
+function refreshLiveSections() {
+  let rebound = false;
+  for (const panel of document.querySelectorAll('#main .portfolio')) {
+    const assets = state.entities[panel.dataset.owner].assets;
+    if (panel.dataset.positions !== assets.map(a => a.id).join(',')) {
+      panel.outerHTML = portfolio(panel.dataset.owner, panel.dataset.bare === 'true'); rebound = true;
+    } else for (const a of assets) {
+      const value = assetValue(state, a);
+      liveText.text(`asset-${a.id}-value`, compact(value)); liveText.text(`asset-${a.id}-change`, signed(value - a.cost), tone(value - a.cost)); liveText.text(`asset-${a.id}-meta`, assetMeta(a));
+    }
+  }
+  const report = $('#main .report-section');
+  if (report && +report.dataset.month !== (state.lastReport?.month || 0)) { report.outerHTML = reportBlock(report.dataset.owner); rebound = true; }
+  if (rebound) liveText = bindLiveText($('#main'));
 }
 function openSheet(title, body, cls = '') {
   const sheet = $('#sheet');
@@ -222,7 +329,7 @@ function reportSheet(owner = 'holding') {
   openSheet(`${NAMES[owner]} · Abschluss`, `<p class="sheet-note">${state.lastReport ? `Letzter abgeschlossener Monat: ${state.lastReport.month}` : 'Laufender Monat · Steuern werden zum Monatsende gebucht.'}</p><div class="panel">${row('Erträge', eur(r.income))}${row('Realisierte Kursgewinne', signed(r.investment))}${row('Zinsaufwand', '−' + eur(r.interest))}${row('Betrieb & Gebühren', '−' + eur(r.costs))}${row('Schäden & Ausfälle', '−' + eur(r.losses))}${row('Steuern', '−' + eur(r.tax))}${row('Ergebnis', signed(profit), tone(profit))}</div><p class="sheet-note">Marktwertänderungen offener Anlagen verändern das Eigenkapital, aber nicht das Betriebsergebnis. Kreditrückzahlungen, Einlagen und Reservenauszahlungen sind keine Erträge oder neuen Kosten.</p>`);
 }
 function settingsSheet() {
-  openSheet('Dein Spiel', `<div class="settings-status"><span class="status-dot ${offlineReady ? '' : 'paused'}"></span><span id="offline-status">${offlineReady ? 'Offline bereit' : 'Offline-Cache wird vorbereitet …'}</span></div><div class="panel">${button('Nach Updates suchen', 'update', 'settings-row', 'id="update-button"')}${button(`Speicherstände <span>3 Plätze ${icon('chevron')}</span>`, 'slots', 'settings-row')}${button(`Spieltempo <span>${state.speed}× ${icon('chevron')}</span>`, 'time', 'settings-row')}${button(`Anleitung <span>${icon('chevron')}</span>`, 'guide', 'settings-row')}${button(`Simulation & Formeln <span>${icon('chevron')}</span>`, 'model', 'settings-row')}${button(`Spielstand exportieren <span>${icon('download')}</span>`, 'export', 'settings-row')}<label class="settings-row file-label">Spielstand importieren <input id="import-file" type="file" accept=".json,application/json">${icon('plus')}</label>${button(`Neues Spiel <span>${icon('chevron')}</span>`, 'reset', 'settings-row danger')}</div><p class="sheet-note">Updates werden mit Internet beim Start automatisch gesucht. Neue Versionen installierst du per Knopfdruck; dein Spielstand bleibt erhalten.</p><p class="sheet-note">Alles bleibt auf diesem Gerät. Regelmäßig ein Backup exportieren: Das Löschen von Website-Daten entfernt auch den Spielstand.</p><p class="version">KAPITAL · v1.2 · klein anfangen, groß denken.</p>`);
+  openSheet('Dein Spiel', `<div class="settings-status"><span class="status-dot ${offlineReady ? '' : 'paused'}"></span><span id="offline-status">${offlineReady ? 'Offline bereit' : 'Offline-Cache wird vorbereitet …'}</span></div><div class="panel">${button('Nach Updates suchen', 'update', 'settings-row', 'id="update-button"')}${button(`Speicherstände <span>3 Plätze ${icon('chevron')}</span>`, 'slots', 'settings-row')}${button(`Spieltempo <span>${state.speed}× ${icon('chevron')}</span>`, 'time', 'settings-row')}${button(`Anleitung <span>${icon('chevron')}</span>`, 'guide', 'settings-row')}${button(`Simulation & Formeln <span>${icon('chevron')}</span>`, 'model', 'settings-row')}${button(`Spielstand exportieren <span>${icon('download')}</span>`, 'export', 'settings-row')}<label class="settings-row file-label">Spielstand importieren <input id="import-file" type="file" accept=".json,application/json">${icon('plus')}</label>${button(`Neues Spiel <span>${icon('chevron')}</span>`, 'reset', 'settings-row danger')}</div><p class="sheet-note">Updates werden mit Internet beim Start automatisch gesucht. Neue Versionen installierst du per Knopfdruck; dein Spielstand bleibt erhalten.</p><p class="sheet-note">Alles bleibt auf diesem Gerät. Regelmäßig ein Backup exportieren: Das Löschen von Website-Daten entfernt auch den Spielstand.</p><p class="version">KAPITAL · v1.3 · klein anfangen, groß denken.</p>`);
   refreshUpdateControls();
 }
 function refreshUpdateControls() {
@@ -345,7 +452,7 @@ const HELP = {
   'wealth-help': ['Dein Vermögensnetz', '<p>Du besitzt die Holding. Die Holding besitzt jeweils 100 % der Bank und Versicherung.</p><div class="ownership-tree"><span>Du · Privatvermögen</span><i>↓ 100 %</i><span>Holding · eigenes Kapital</span><i>↓ 100 %</i><div><span>Bank</span><span>Versicherung</span></div></div><p>Gesamtvermögen = Privatvermögen + eigenes Holdingvermögen + Eigenkapital der Bank + Eigenkapital der Versicherung. Beteiligungen werden einmal gezählt. Kundeneinlagen und Schadenreserven gehören dir nicht.</p><p>Start: 25.000 € privat und keine Unternehmen. Holding gründen: 500 €. Kleine Bank starten: 20.000 € Eigenkapital; Versicherung: 10.000 €.</p>'],
   economy: ['Die Wirtschaft', '<p>Leitzins, Inflation und Wachstum folgen einem gemeinsamen Konjunkturzyklus mit zufälligen Schocks.</p><p>Hohe Zinsen erhöhen neue Kreditzinsen und Kassenverzinsung, verteuern Einlagen und senken bestehende Anleihekurse. Rezessionen treiben Kreditausfälle und Immobilienleerstand. Inflation erhöht Schadenkosten und Instandhaltung.</p><p>In Kreditkrisen verschlechtern sich Ratings und Rückversicherungspreise. Die besten Entscheidungen ändern sich mit dem Umfeld.</p>'],
   'bank-help': ['So arbeitet deine Bank', '<p>Einlagen finanzieren Kredite. Die Bank verdient Kreditzinsen, Kontogebühren, Abschlussgebühren und Zinsen auf ihre Kasse.</p><p>Deine Einstellungen gelten für neue Kredite. Alte Kredite behalten Zins und Risiko bis zur Tilgung. Höhere Aufschläge bremsen Nachfrage; riskantere Kunden zahlen mehr, fallen häufiger aus und binden mehr Kapital.</p><p>Kapitalquote = Eigenkapital / risikogewichtete Aktiva. Unter 14,5 % entsteht kein weiteres Kreditvolumen. Ausschüttungen halten 14 % und einen Kassenpuffer ein. Liquidität = Kasse plus 85 % der Anleihewerte / (20 % der Einlagen + 10 % der Notfallschulden).</p><p>Bei Liquiditätsmangel wird ein teurer Notfallkredit gezogen. Ausfälle reduzieren Kreditbestand und Eigenkapital; ein Teil wird verwertet. Bei Zahlungsunfähigkeit oder negativem Eigenkapital wird die Bank abgewickelt.</p>'],
-  'insurance-help': ['So arbeitet deine Versicherung', '<p>Kfz-, Wohn- und Gewerbeverträge liefern laufend anteilige Prämien. Schäden treten zufällig ein: Häufigkeit folgt einer Poisson-Verteilung, Schadenhöhe einer Lognormalverteilung. Seltene Unwetter treffen viele Verträge gleichzeitig.</p><p>Ein Schaden senkt sofort das Ergebnis und erhöht die Reserven. Seine spätere Auszahlung reduziert Kasse und Reserven zugleich. Rückversicherung übernimmt den eingestellten Anteil neuer Schäden und kostet eine Prämie mit Risikoaufschlag.</p><p>Combined Ratio = erwartete Nettoschäden + Rückversicherung + Betriebskosten, geteilt durch Prämien. Unter 100 % ist das Versicherungsgeschäft vor Kapitalanlage profitabel.</p><p>Solvenz = Eigenkapital / risikobasiertem Kapitalbedarf (SCR). Reserven, Katastrophen und riskante Anlagen binden Kapital. Unter 125 % stoppt Neugeschäft; Ausschüttungen halten 150 % ein. Bestehende Verträge laufen weiter. Das Modell bündelt laufende Jahresverträge und rechnet Prämien zeitanteilig ab.</p>'],
+  'insurance-help': ['So arbeitet deine Versicherung', '<p>Kfz-, Wohn- und Gewerbeverträge liefern laufend anteilige Prämien. Schäden treten zufällig ein: Häufigkeit folgt einer Poisson-Verteilung, Schadenhöhe einer Lognormalverteilung. Seltene Unwetter treffen viele Verträge gleichzeitig.</p><p>Ein Schaden senkt sofort das Ergebnis und erhöht die Reserven. Seine spätere Auszahlung reduziert Kasse und Reserven zugleich. Rückversicherung übernimmt den eingestellten Anteil neuer Schäden und kostet eine Prämie mit Risikoaufschlag.</p><p>Combined Ratio = erwartete Nettoschäden + Rückversicherung + Betriebskosten, geteilt durch Prämien. Unter 100 % ist das Versicherungsgeschäft vor Kapitalanlage profitabel.</p><p>Neue Verträge entstehen automatisch. Marketing wirbt zusätzliche Kunden; höhere Prämien senken die Abschlussquote. Mehr Budget hat abnehmenden Zusatznutzen. Das Neugeschäft folgt deiner Zielgruppe. Unter dem Marketingregler steht die aktuelle Monatsprognose inklusive Werbeanteil. Das ganze Budget wird als laufende Ausgabe gebucht.</p><p>Solvenz = Eigenkapital / risikobasiertem Kapitalbedarf (SCR). Reserven, Katastrophen und riskante Anlagen binden Kapital. Unter 125 % stoppt Neugeschäft; Ausschüttungen halten 150 % ein. Bestehende Verträge laufen weiter. Das Modell bündelt laufende Jahresverträge und rechnet Prämien zeitanteilig ab.</p>'],
   guide: ['Dein erster Schritt', '<ol><li><b>Klein anfangen.</b> Du startest mit 25.000 € und 2.400 € monatlichem Jobeinkommen. Gründe zuerst die Holding für 500 €, zahle Privatkapital ein und eröffne eine Bank (20.000 €) oder Versicherung (10.000 €).</li><li><b>Bank steuern.</b> Zinsen und Risiko bestimmen Marge, Nachfrage und Kapitalbedarf.</li><li><b>Versicherung ausbalancieren.</b> Prämien, Wachstum und Rückversicherung gegeneinander abwägen.</li><li><b>Kapital verteilen.</b> Gewinne ausschütten, Unternehmen stärken oder über den Markt investieren.</li><li><b>Zeit arbeiten lassen.</b> Fortschritt läuft beim nächsten Öffnen weiter.</li></ol><p>Fürs iPhone: Die GitHub-Seite einmal in Safari öffnen → Teilen → Zum Home-Bildschirm. Die installierte App einmal online öffnen und in Einstellungen auf „Offline bereit“ achten. Danach funktioniert sie ohne Verbindung. Eine heruntergeladene HTML-Datei allein reicht nicht.</p><p>Die Kassen bewegen sich in Spielstunden, standardmäßig alle 5 echten Sekunden. Monatsabschlüsse erscheinen nach einer echten Stunde. Das Tempo lässt sich ändern.</p>'],
   model: ['Unter der Oberfläche', '<p>Alle Unternehmen bilanzieren getrennt. Es gibt keine automatische Rettung durch die Holding. Gesteuert wird in festen Spielstunden; Zufallsereignisse fallen täglich an. Offline wird dieselbe Simulation mit gespeichertem Zufallszustand nachgeholt.</p><p><b>Anleihen:</b> Kurs = Barwert der Monatskupons + Barwert der Tilgung. Drei fiktive Agenturen bewerten die Bonität. Jährliche Ausfallrisiken reichen von 0,04 % bei AAA bis 20 % bei CCC. Ein Emittentenausfall trifft alle gehaltenen Positionen desselben Emittenten. Der Markt bildet danach neue Emissionen ab.</p><p><b>Immobilien:</b> Miete × (1 − Leerstand) − Instandhaltung. Marktpreise reagieren auf Zinsen, Inflation, Wachstum und Schocks.</p><p><b>Projekte:</b> Erst bauen, dann Erträge; fallender Restwert, Bauverzögerungen und konjunkturabhängige Auszahlungen. Hohe Ausschüttung ist nicht gleich hohe Gesamtrendite.</p><p><b>Spielsteuern:</b> Unternehmen 24 %, privat 25 % auf positive Monatsergebnisse mit Verlustvortrag. Konzerninterne Dividenden kosten 2 %, Holding an privat 25 %. Privatverbrauch 1.500 €/Monat, Jobeinkommen 2.400 €/Monat. Nach diesen Kosten und Spielsteuer sparst du anfangs 675 €/Monat. Holdingkosten wachsen mit den Unternehmen von 25 auf maximal 600 €/Monat. Eine leere Holding kostet laufend nichts. Diese vereinfachten, fiktiven Regeln sind keine Abbildung des Steuerrechts.</p><p>Kein Börsenhandel, keine Echtmarktdaten, keine externen Dienste. Eine Wirtschaftssimulation mit bewusst vereinfachter Regulierung.</p>'],
 };
@@ -362,7 +469,13 @@ document.addEventListener('click', event => {
     else if (action === 'nav') { view = el.dataset.view; $('#sheet').close(); render(); $('#main').scrollTop = 0; }
     else if (action === 'go-market') { marketOwner = owner || marketOwner; portfolioOwner = marketOwner; view = 'market'; $('#sheet').close(); render(); $('#main').scrollTop = 0; }
     else if (action === 'market-type') { marketType = el.dataset.type; render(); }
-    else if (action === 'policy') { moveTime(); setPolicy(state, owner, el.dataset.key, +el.dataset.value); save(); render(); }
+    else if (action === 'policy') {
+      moveTime(); setPolicy(state, owner, el.dataset.key, +el.dataset.value); queuePolicySave();
+      document.querySelectorAll(`button[data-action="policy"][data-owner="${owner}"][data-key="${el.dataset.key}"]`).forEach(item => {
+        const selected = item === el; item.classList.toggle('selected', selected); item.setAttribute('aria-pressed', selected);
+      });
+      liveRenderer.request({ immediate: true });
+    }
     else if (action === 'transfer') transferSheet(from, to);
     else if (action === 'amount') { $('#transfer-amount').value = el.dataset.value; updateTransfer(); }
     else if (action === 'offer') offerSheet(id);
@@ -411,8 +524,12 @@ function updateTransfer() {
 document.addEventListener('input', event => {
   const el = event.target;
   if (el.dataset.policy) {
-    const value = +el.value;
-    el.previousElementSibling.querySelector('output').textContent = el.dataset.policy === 'marketing' ? eur(value) : pct(value, ['price', 'reinsurance'].includes(el.dataset.policy) ? 0 : 1);
+    try {
+      const value = +el.value;
+      moveTime(); setPolicy(state, el.dataset.owner, el.dataset.policy, value);
+      el.previousElementSibling.querySelector('output').textContent = el.dataset.policy === 'marketing' ? eur(value) : pct(value, ['price', 'reinsurance'].includes(el.dataset.policy) ? 0 : 2);
+      queuePolicySave(); liveRenderer.request({ immediate: true });
+    } catch (error) { toast(error.message); }
   }
   if (el.id === 'transfer-amount') updateTransfer();
   if (el.id === 'buy-amount') {
@@ -423,7 +540,7 @@ document.addEventListener('input', event => {
 document.addEventListener('change', async event => {
   const el = event.target;
   try {
-    if (el.dataset.policy) { moveTime(); setPolicy(state, el.dataset.owner, el.dataset.policy, +el.value); save(); render(); }
+    if (el.dataset.policy) { moveTime(); setPolicy(state, el.dataset.owner, el.dataset.policy, +el.value); queuePolicySave(); liveRenderer.request({ immediate: true }); }
     else if (el.id === 'transfer-from') transferSheet(el.value, $('#transfer-to').value);
     else if (el.id === 'transfer-to') transferSheet($('#transfer-from').value, el.value);
     else if (el.dataset.select) { if (el.dataset.select === 'marketOwner') marketOwner = el.value; else portfolioOwner = el.value; render(); }
@@ -451,40 +568,28 @@ $('#sheet').addEventListener('click', e => {
   const rect = $('#sheet').getBoundingClientRect();
   if (e.clientX < rect.left || e.clientX > rect.right || e.clientY < rect.top || e.clientY > rect.bottom) $('#sheet').close();
 });
+$('#sheet').addEventListener('close', () => liveRenderer.request());
 function download(content, name) {
   const url = URL.createObjectURL(new Blob([content], { type: 'application/json' }));
   const a = document.createElement('a'); a.href = url; a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(url), 10000);
 }
 function exportSave() { moveTime(); download(JSON.stringify(state, null, 2), `kapital-${dateLabel().replaceAll(' ', '-')}.json`); }
 
+let policySaveTimer;
+function queuePolicySave() {
+  clearTimeout(policySaveTimer);
+  policySaveTimer = setTimeout(() => {
+    if (liveRenderer.busy()) { queuePolicySave(); return; }
+    save(); lastSave = Date.now();
+  }, 300);
+}
 function liveUpdate() {
   if (document.hidden) return;
   const oldHour = state.hour;
   catchUp(state);
-  const editing = $('#sheet').open || document.activeElement?.matches('input, select, button:active');
-  if (state.hour !== oldHour && !editing) {
-    // Animate from the previous displayed balance to the newly accrued one.
-    const counters = Object.fromEntries([...document.querySelectorAll('[data-counter]')].map(e => [e.dataset.counter, e.textContent]));
-    render();
-    for (const [key, text] of Object.entries(counters)) {
-      const el = document.querySelector(`[data-counter="${key}"]`);
-      if (!el || matchMedia('(prefers-reduced-motion: reduce)').matches) continue;
-      const start = Number(text.replace(/[^\d,−-]/g, '').replace(',', '.').replace('−', '-'));
-      const end = key === 'wealth' ? wealth(state) : state.entities[key].cash;
-      if (!Number.isFinite(start) || Math.abs(end - start) < 1) continue;
-      const t0 = performance.now();
-      const frame = t => {
-        if (!el.isConnected) return;
-        const progress = Math.min(1, (t - t0) / 4000);
-        el.textContent = eur(start + (end - start) * (1 - (1 - progress) ** 2));
-        if (progress < 1) requestAnimationFrame(frame);
-      };
-      requestAnimationFrame(frame);
-    }
-  } else if (!editing) {
-    const track = $('.time-track i'); if (track) track.style.width = `${(state.hour % 720 + state.remainder / HOUR_MS) / 720 * 100}%`;
-  }
-  if (Date.now() - lastSave > 10000) { save(); lastSave = Date.now(); }
+  if (state.hour !== oldHour) liveRenderer.request();
+  const track = $('.time-track i'); if (track && !liveRenderer.busy()) track.style.width = `${(state.hour % 720 + state.remainder / HOUR_MS) / 720 * 100}%`;
+  if (Date.now() - lastSave > 10000 && !liveRenderer.busy()) { save(); lastSave = Date.now(); }
 }
 let lastSave = Date.now();
 document.addEventListener('visibilitychange', () => {

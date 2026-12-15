@@ -106,19 +106,47 @@ export function equity(s, id) {
   return value;
 }
 export function wealth(s) { return sum(OWNERS, id => Math.max(0, equity(s, id))); }
+// Campaign reach has diminishing returns; the effective budget scales with the business.
+const campaignReach = (budget, capacity) => budget / (1 + budget / capacity);
+function bankDemand(s, capitalRatio) {
+  const b = s.bank, p = b.policy;
+  const organic = clamp(.008 + (p.depositRate - s.macro.rate + .007) * 5 - s.macro.stress * .025 - (capitalRatio < .12 ? .06 : 0), -.09, .045);
+  const conversion = clamp(Math.exp((p.depositRate - s.macro.rate + .007) * 25), .35, 1.8);
+  const reach = campaignReach(p.marketing, Math.max(250, b.clients * 25));
+  const paid = s.entities.bank.founded && !s.entities.bank.closed && capitalRatio >= .12 ? reach / 70 * conversion * Math.max(0, 1 - b.clients / 100000) * (1 - s.macro.stress * .4) : 0;
+  return { paid, net: b.clients * organic + paid, deposits: b.deposits * organic + paid * 5000, blocked: capitalRatio < .12 };
+}
 export function bankStats(s) {
   const b = s.bank, e = s.entities.bank;
   const loans = sum(b.loans, l => l.amount);
   const rwa = sum(b.loans, l => l.amount * l.weight) + sum(e.assets, a => assetValue(s, a) * (a.type === 'bond' ? [.05, .1, .2, .5, 1, 1.2, 1.5][credit(s, ISSUERS.find(i => i.id === a.offerId))] : 1));
   const capital = equity(s, 'bank');
   const liquid = e.cash + sum(e.assets.filter(a => a.type === 'bond'), a => assetValue(s, a) * .85);
-  return { loans, rwa, capital, capitalRatio: capital / Math.max(1, rwa), liquidity: liquid / Math.max(1, b.deposits * .2 + e.debt * .1), margin: (loans ? sum(b.loans, l => l.amount * l.rate) / loans : 0) - b.policy.depositRate, free: Math.max(0, Math.min(e.cash - b.deposits * .15, capital - Math.max(10000, rwa * .14))) };
+  const capitalRatio = capital / Math.max(1, rwa);
+  return { loans, rwa, capital, capitalRatio, growth: bankDemand(s, capitalRatio), liquidity: liquid / Math.max(1, b.deposits * .2 + e.debt * .1), margin: (loans ? sum(b.loans, l => l.amount * l.rate) / loans : 0) - b.policy.depositRate, free: Math.max(0, Math.min(e.cash - b.deposits * .15, capital - Math.max(10000, rwa * .14))) };
 }
 export const LINES = [
   { name: 'Kfz', premium: 720, frequency: .13, severity: 3600, delay: 90, cat: .015 },
   { name: 'Wohnen', premium: 420, frequency: .065, severity: 3800, delay: 150, cat: .12 },
   { name: 'Gewerbe', premium: 3600, frequency: .09, severity: 27000, delay: 240, cat: .18 },
 ];
+function insuranceDemand(s, solvency, premium) {
+  const i = s.insurance, p = i.policy;
+  if (!s.entities.insurance.founded || s.entities.insurance.closed) return { paid: 0, net: 0, lines: [0, 0, 0], blocked: true };
+  if (solvency <= 1.25) return { paid: 0, net: -sum(i.clients) * .025, lines: i.clients.map(n => -n * .025), blocked: true };
+  const rate = clamp((1.13 - p.price) * .25 - s.macro.stress * .01, -.08, .045);
+  const reach = campaignReach(p.marketing, Math.max(200, premium / 12 * .35));
+  const conversion = clamp(Math.exp((1.1 - p.price) * 4), .2, 1.6) * (1 - s.macro.stress * .4);
+  const weights = [[.75, .24, .01], [.55, .35, .1], [.25, .25, .5]][p.mix];
+  const focus = [[1.25, 1, .4], [1, 1, 1], [.7, .8, 2]][p.mix];
+  const paid = i.clients.map((n, idx) => reach * weights[idx] / [85, 75, 420][idx] / (1 + s.macro.inflation * 4) * conversion * Math.max(0, 1 - n / [60000, 40000, 4000][idx]));
+  const lines = i.clients.map((n, idx) => {
+    const organic = n * (rate - n / [60000, 40000, 4000][idx] * .03);
+    // Focus affects acquisition, never protects an existing segment from cancellations.
+    return organic * (organic > 0 ? focus[idx] : 1) + paid[idx];
+  });
+  return { paid: sum(paid), net: sum(lines), lines, blocked: false };
+}
 export function insuranceStats(s) {
   const i = s.insurance, p = i.policy, premium = sum(LINES, (l, idx) => l.premium * i.clients[idx] * p.price);
   const expected = sum(LINES, (l, idx) => i.clients[idx] * l.frequency * l.severity * (1 + s.macro.inflation * 4));
@@ -127,7 +155,8 @@ export function insuranceStats(s) {
   const capital = equity(s, 'insurance');
   const costs = Math.max(1200, premium * .04) + p.marketing * 12 + premium * .12;
   const reinsurance = p.reinsurance * expected * (1.24 + s.macro.stress * .3);
-  return { premium, expected, scr, capital, solvency: capital / scr, combined: (expected * (1 - p.reinsurance) + reinsurance + costs) / Math.max(1, premium), free: Math.max(0, Math.min(s.entities.insurance.cash - i.reserves * .3, capital - scr * 1.5)), clients: sum(i.clients), reinsurance };
+  const solvency = capital / scr;
+  return { premium, expected, scr, capital, solvency, growth: insuranceDemand(s, solvency, premium), combined: (expected * (1 - p.reinsurance) + reinsurance + costs) / Math.max(1, premium), free: Math.max(0, Math.min(s.entities.insurance.cash - i.reserves * .3, capital - scr * 1.5)), clients: sum(i.clients), reinsurance };
 }
 export function available(s, id) {
   if (s.entities[id].closed || !s.entities[id].founded) return 0;
@@ -219,9 +248,8 @@ function bankHour(s) {
   const b = s.bank, e = s.entities.bank, p = b.policy;
   if (e.closed || !e.founded) return;
   const stats = bankStats(s);
-  // Deposit competition creates expensive funding and runoff; marketing isn't free money.
-  const attraction = clamp(.008 + (p.depositRate - s.macro.rate + .007) * 5 + p.marketing / 1400000 - s.macro.stress * .025 - (stats.capitalRatio < .12 ? .06 : 0), -.09, .045);
-  const flow = b.deposits * attraction / 720;
+  // New accounts bring deposits, not profits. The full campaign budget is expensed below.
+  const flow = stats.growth.deposits / 720;
   b.deposits += flow; e.cash += flow;
   b.clients = b.deposits / 5000;
   spend(s, 'bank', 'interest', b.deposits * p.depositRate / YEAR + e.debt * (s.macro.rate + .07) / YEAR);
@@ -236,7 +264,7 @@ function bankHour(s) {
   const risk = p.risk, weight = [.45, .75, 1.1][risk], pd = [.009, .025, .065][risk];
   const demand = clamp(1 - (p.spread - .035) * 18 + s.macro.growth * 6 + risk * .18, .05, 2);
   const capacity = Math.max(0, Math.min(e.cash - b.deposits * .22, (stats.capital / .145 - stats.rwa) / weight));
-  const origin = Math.min(capacity, (Math.max(1000, b.clients * 100) + p.marketing * 16) * demand / 720);
+  const origin = Math.min(capacity, (Math.max(1000, b.clients * 100) + stats.growth.paid * 3500) * demand / 720);
   if (origin > 0) {
     const vintage = Math.floor(s.hour / 720), rate = Math.max(.015, s.macro.rate + p.spread + risk * .006);
     let l = b.loans.find(x => x.vintage === vintage && x.risk === risk && Math.abs(x.rate - rate) < .00001);
@@ -259,10 +287,7 @@ function insuranceHour(s) {
   const i = s.insurance, e = s.entities.insurance, p = i.policy;
   if (e.closed || !e.founded) return;
   const before = insuranceStats(s);
-  // Only accept new policies with a capital buffer. Existing contracts keep renewing/churning.
-  const growth = clamp((1.13 - p.price) * .25 + p.marketing / 600000 - s.macro.stress * .01, -.08, .045);
-  const mix = [[1.25, 1, .4], [1, 1, 1], [.7, .8, 2]][p.mix];
-  i.clients = i.clients.map((n, idx) => Math.max(0, n + n * (before.solvency > 1.25 ? (growth - n / [60000, 40000, 4000][idx] * .03) * mix[idx] : -.025) / 720));
+  i.clients = i.clients.map((n, idx) => Math.max(0, n + before.growth.lines[idx] / 720));
   const stats = insuranceStats(s);
   receive(s, 'insurance', 'income', stats.premium / YEAR + Math.max(0, e.cash - i.reserves * .3) * Math.max(0, s.macro.rate - .01) / YEAR);
   spend(s, 'insurance', 'costs', (Math.max(100, stats.premium * .04 / 12) + p.marketing) / 720 + stats.premium * .12 / YEAR + stats.reinsurance / YEAR);

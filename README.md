@@ -24,6 +24,10 @@ Du beginnst mit **25.000 € Privatvermögen und keinen Unternehmen**. Dein Job 
 
 Die Startbank hat 18 Konten, 90.000 € Einlagen und 70.000 € Kredite. Die Versicherung beginnt mit 21 Verträgen. Fixkosten und Marketingmöglichkeiten wachsen mit der Betriebsgröße. Die Gründungsgrenzen sind Spielregeln. Bestehende Spielstände der ersten Version werden erhalten; für den kleinen Einstieg **Einstellungen → Neues Spiel** wählen.
 
+Marketing kauft zusätzliche Reichweite und neue Kunden, statt nur einen winzigen Prozentsatz auf den vorhandenen Bestand aufzuschlagen. Der Nutzen nimmt je zusätzlichem Euro ab; die Kampagnenkapazität wächst mit der Unternehmensgröße. Preise, Zinsangebote, Konjunktur, Zielgruppe, Marktsättigung und Kapital beeinflussen die Abschlüsse. Das volle Budget bleibt eine laufende Ausgabe. Unter Startbedingungen liefert die kleine Versicherung mit 50 €/Monat ungefähr 0,6 und mit 100 €/Monat ungefähr 1 neuen Nettovertrag pro Monat. Unter dem Regler steht die aktuelle Monatsprognose einschließlich des Werbeanteils. Großes Marketingbudget kann weiterhin Verluste verursachen.
+
+Regler wirken bereits beim Ziehen auf die Kennzahlen. Marketing ist in 1-€-Schritten, Prämien und Rückversicherung in 1-Prozentpunkt-Schritten einstellbar; Bankzinsen erlauben 0,01 Prozentpunkte. Simulationsschritte verändern das Datenmodell; die UI aktualisiert anschließend nur geänderte Texte und Werte. Regler, Fokus und Scrollcontainer bleiben bestehen. Während des Scrollens werden zusätzliche Ansichtsänderungen bis zum Ende der Geste gesammelt. Zahlenformatierer werden wiederverwendet; durchgehende JavaScript-Zahlenanimationen entfallen.
+
 ## Tempo
 
 Standard: 5 echte Sekunden = 1 Spielstunde, 1 echte Stunde = 1 Spielmonat. 8 Stunden Abwesenheit ergeben 8 Spielmonate. Einstellbar auf 4× und 12×. Pause stoppt auch Offline-Fortschritt.
@@ -56,6 +60,8 @@ npm test
 Öffnen: http://localhost:4173/finance/
 
 `npm run test:browser` prüft mit lokal installiertem Playwright den vollständigen Update-Ablauf gegen einen Testserver mit mehreren Releases: Startprüfung, manuelle Suche, Wiederverbinden, Installation ohne Internet, Erhalt von Spielstand und Speicherplätzen sowie Wiederherstellung nach fehlgeschlagenem Download. Alternativ wählen `PLAYWRIGHT_MODULE` und `CHROME_PATH` eine vorhandene Playwright-Installation und Browser-Binärdatei. Diese Werkzeuge sind nur für den Test erforderlich.
+
+`npm run test:ui` prüft mobile Ansichten, Kennzahlen bereits vor dem Loslassen der Regler, beständige DOM-Knoten und Fokus, eine gehaltene Ziehgeste über mehrere Spielticks sowie Scrollen bei laufender Simulation. Der Interaktionstest drosselt die Browser-CPU auf ein Sechstel und erfasst lange blockierende Aufgaben.
 
 Die Dateien im Repository-Root können direkt von GitHub Pages aus dem Hauptbranch veröffentlicht werden. Alle Asset-Pfade sind relativ und funktionieren im Projekt-Unterverzeichnis. `.nojekyll` verhindert Jekyll-Verarbeitung.
 
