@@ -1,5 +1,5 @@
 // Fictional economic model. Monetary values are EUR; rates are annual decimals.
-export const VERSION = 2;
+export const VERSION = 3;
 export const HOUR_MS = 5000; // 720 game hours = one real hour.
 export const MAX_OFFLINE_MS = 7 * 86400000;
 export const OWNERS = ['private', 'holding', 'bank', 'insurance'];
@@ -24,6 +24,9 @@ function poisson(s, lambda) {
 }
 const entity = (cash, founded = true) => ({ cash, founded, assets: [], debt: 0, closed: false, taxLoss: 0, totalProfit: 0 });
 const blankReport = () => Object.fromEntries(OWNERS.map(id => [id, { income: 0, interest: 0, costs: 0, losses: 0, tax: 0, investment: 0, profit: 0 }]));
+const careerState = jobIncome => ({ goal: 'home', lifestyle: 0, job: jobIncome === 0 ? 'independent' : 'full', jobEarned: 0, dividends: 0, incomeHistory: [], milestones: [] });
+const managementState = () => ({ team: [], arrears: 0, policy: { autoCredit: false, maxLoan: 10000, maxPd: .035, minCapital: .18, minLiquidity: 1.2, autoDividend: false } });
+const boardState = () => ({ applications: [], decisions: [], relationships: Object.fromEntries(BORROWERS.map(b => [b.id, 0])), rivals: [{ id: 'direkt', won: 0, rate: .066 }, { id: 'hanse', won: 0, rate: .079 }], product: null });
 
 export function createGame(now = Date.now(), seed = 193781) {
   const s = {
@@ -35,6 +38,7 @@ export function createGame(now = Date.now(), seed = 193781) {
     salary: 0, jobIncome: 2400, report: blankReport(), lastReport: null, history: [{ month: 0, wealth: 25000 }],
     log: [{ hour: 0, text: 'Dein eigener Weg. 25.000 € Startkapital.', kind: 'good' }],
     achieved: [],
+    career: careerState(2400), management: managementState(), financing: { notes: [] }, board: boardState(),
   };
   return s;
 }
@@ -55,8 +59,10 @@ export function foundCompany(s, id) {
       s.bank.deposits = 90000; s.bank.clients = 18;
       s.entities.bank.cash = 40000;
       s.bank.loans = [{ amount: 70000, rate: .068, pd: .022, weight: .75, remaining: 60 * 720, vintage: -1 }];
+      s.board.applications = []; createApplication(s);
     } else { s.insurance.clients = [12, 8, 1]; s.insurance.reserves = 0; }
   }
+  updateMilestones(s);
   log(s, `${NAMES[id]} gegründet. ${id === 'holding' ? 'Deine Unternehmen können jetzt wachsen.' : 'Das Kapital bleibt im Unternehmen gebunden.'}`, 'good');
 }
 
@@ -105,7 +111,10 @@ export function equity(s, id) {
   if (id === 'insurance') value -= s.insurance.reserves;
   return value;
 }
-export function wealth(s) { return sum(OWNERS, id => Math.max(0, equity(s, id))); }
+export function wealth(s) {
+  // Holding liabilities also stand against subsidiary value when its own equity is negative.
+  return Math.max(0, equity(s, 'private')) + Math.max(0, equity(s, 'holding') + Math.max(0, equity(s, 'bank')) + Math.max(0, equity(s, 'insurance')));
+}
 // Campaign reach has diminishing returns; the effective budget scales with the business.
 const campaignReach = (budget, capacity) => budget / (1 + budget / capacity);
 function bankDemand(s, capitalRatio) {
@@ -162,6 +171,10 @@ export function available(s, id) {
   if (s.entities[id].closed || !s.entities[id].founded) return 0;
   if (id === 'bank') return bankStats(s).free;
   if (id === 'insurance') return insuranceStats(s).free;
+  if (id === 'holding' && s.financing.notes.length) {
+    const funding = fundingStats(s);
+    return funding.overdue || funding.covenant ? 0 : Math.max(0, s.entities.holding.cash - funding.reserve);
+  }
   return Math.max(0, s.entities[id].cash);
 }
 function log(s, text, kind = 'neutral') { s.log.unshift({ hour: s.hour, text, kind }); s.log.length = Math.min(60, s.log.length); }
@@ -178,6 +191,7 @@ export function transfer(s, from, to, amount) {
   const taxRate = to === 'private' ? .25 : from === 'bank' || from === 'insurance' ? .02 : 0;
   s.entities[from].cash -= amount;
   s.entities[to].cash += amount * (1 - taxRate);
+  if (to === 'private') s.career.dividends += amount * (1 - taxRate);
   add(s, from, 'tax', amount * taxRate);
   log(s, `${NAMES[from]} → ${NAMES[to]}: ${Math.round(amount).toLocaleString('de-DE')} €${taxRate ? ` · ${Math.round(taxRate * 100)} % Steuer` : ''}`);
   return amount * (1 - taxRate);
@@ -189,6 +203,285 @@ export function setPolicy(s, entityId, key, value) {
   if ((key === 'risk' || key === 'mix') && !Number.isInteger(value)) throw new Error('Ungültige Strategie.');
   s[entityId].policy[key] = clamp(value, ...limits[key]);
 }
+
+export const LIFE_GOALS = { runway: 'Sechs Monate Sicherheit', home: 'Ein eigenes Zuhause', freedom: 'Finanziell unabhängig' };
+export const LIFESTYLES = [{ name: 'Bodenständig', cost: 1500 }, { name: 'Komfortabel', cost: 2400 }, { name: 'Großzügig', cost: 4000 }];
+export const EXECUTIVES = [
+  { id: 'lea', name: 'Lea Winter', role: 'credit', salary: 120, skill: .55, description: 'Solide Mittelstandskredite. Delegiert vorsichtig und verbessert das Neugeschäft.' },
+  { id: 'cem', name: 'Cem Arslan', role: 'credit', salary: 380, skill: .9, description: 'Erfahrener Firmenkundenchef. Mehr Abschlüsse und präzisere Krediteinschätzungen.' },
+  { id: 'mara', name: 'Mara Seidel', role: 'risk', salary: 140, skill: .6, description: 'Prüft Sicherheiten und senkt das Ausfallrisiko neuer Standardkredite.' },
+  { id: 'jonas', name: 'Jonas Berg', role: 'risk', salary: 420, skill: .95, description: 'Erkennt schwache Kreditfälle früh. Besonders genaue Analysen und bessere Risikoprüfung.' },
+  { id: 'nora', name: 'Nora Brandt', role: 'treasury', salary: 100, skill: .55, description: 'Plant Liquidität, vergünstigt neue Holdingkredite und kann Gewinne einsammeln.' },
+  { id: 'paul', name: 'Paul Hansen', role: 'treasury', salary: 320, skill: .9, description: 'Erfahrener Finanzvorstand. Bessere Finanzierungskonditionen und automatischer Kapitalfluss.' },
+];
+export const ROLES = { credit: 'Kreditvorstand', risk: 'Risikovorstand', treasury: 'Finanzvorstand' };
+export const BORROWERS = [
+  { id: 'weber', name: 'Weber Präzision', owner: 'Anna Weber', purpose: 'Eine CNC-Maschine für einen neuen Auftrag', sector: 'Industrie', pd: .027, collateral: .45 },
+  { id: 'linden', name: 'Bäckerei Linden', owner: 'Felix Linden', purpose: 'Ein zweiter Backofen und Umbau des Ladens', sector: 'Handel', pd: .018, collateral: .3 },
+  { id: 'sonnenhof', name: 'Sonnenhof Energie', owner: 'Mila Roth', purpose: 'Solarmodule auf einer gepachteten Dachfläche', sector: 'Energie', pd: .04, collateral: .5 },
+  { id: 'hafen', name: 'Hafenlogistik', owner: 'David Jung', purpose: 'Zwei Lieferfahrzeuge für einen Großkunden', sector: 'Logistik', pd: .052, collateral: .55 },
+  { id: 'garten', name: 'Gartenquartier', owner: 'Elena Fischer', purpose: 'Sanierung und Vermietung eines Wohnhauses', sector: 'Immobilien', pd: .022, collateral: .7 },
+  { id: 'studio', name: 'Studio Morgen', owner: 'Luca König', purpose: 'Betriebsmittel für ein junges Planungsbüro', sector: 'Dienstleistung', pd: .075, collateral: .1 },
+];
+export const RIVALS = { direkt: 'Vektor Direktbank', hanse: 'Hanse Gewerbebank' };
+export function executive(s, role) {
+  const hire = s.management.team.find(h => EXECUTIVES.find(e => e.id === h.id)?.role === role);
+  if (!hire) return null;
+  const person = EXECUTIVES.find(e => e.id === hire.id);
+  return { ...person, experience: hire.experience, effectiveness: Math.min(1, person.skill + hire.experience * .003) };
+}
+export function payroll(s) { return sum(s.management.team, hire => EXECUTIVES.find(e => e.id === hire.id).salary); }
+export function privateCosts(s) { return LIFESTYLES[s.career.lifestyle].cost + (s.entities.private.assets.some(a => a.offerId === 'home') ? 250 : 0); }
+export function careerStats(s) {
+  const costs = privateCosts(s), income = s.career.incomeHistory.slice(-6);
+  const independentIncome = income.length ? sum(income, m => m.income) / income.length : 0;
+  const runway = Math.max(0, s.entities.private.cash) / costs;
+  const ownsHome = s.entities.private.assets.some(a => a.offerId === 'home');
+  const homePrice = 120000 * s.macro.property;
+  const freedom = income.length === 6 && income.every(m => m.income >= m.expenses) && runway >= 6 && s.jobIncome === 0;
+  const progress = s.career.goal === 'runway' ? Math.min(1, runway / 6) : s.career.goal === 'home' ? ownsHome ? 1 : Math.min(.99, s.entities.private.cash / (homePrice * 1.025)) : freedom ? 1 : Math.min(.99, (Math.min(1, independentIncome / costs) + Math.min(1, runway / 6) + Math.min(1, income.length / 6) + (s.jobIncome === 0 ? 1 : 0)) / 4);
+  return { costs, independentIncome, runway, ownsHome, homePrice, freedom, progress };
+}
+export function setLife(s, key, value) {
+  if (key === 'goal' && Object.hasOwn(LIFE_GOALS, value)) s.career.goal = value;
+  else if (key === 'lifestyle' && Number.isInteger(value) && LIFESTYLES[value]) s.career.lifestyle = value;
+  else if (key === 'job' && ['full', 'part', 'independent'].includes(value)) {
+    s.career.job = value; s.jobIncome = { full: 2400, part: 1200, independent: 0 }[value];
+    log(s, value === 'independent' ? 'Du hast den Job aufgegeben. Dein Privatleben trägt jetzt deine Finanzgruppe.' : `Dein Job bringt jetzt ${s.jobIncome.toLocaleString('de-DE')} €/Monat.`);
+  } else if (key === 'salary' && Number.isFinite(value) && value >= 0 && value <= 10000 && s.entities.holding.founded) s.salary = value;
+  else throw new Error('Lebensplanung prüfen.');
+  updateMilestones(s);
+}
+export function buyHome(s) {
+  if (careerStats(s).ownsHome) throw new Error('Du besitzt bereits ein Zuhause.');
+  if (s.entities.private.assets.length >= 100) throw new Error('Maximal 100 Positionen im Privatportfolio.');
+  const cost = careerStats(s).homePrice, fee = cost * .025;
+  if (s.entities.private.cash < cost + fee) throw new Error('Privatkapital für Kauf und 2,5 % Kaufkosten fehlt.');
+  s.entities.private.cash -= cost + fee; add(s, 'private', 'costs', fee);
+  s.entities.private.assets.push({ id: s.serial++, type: 'property', offerId: 'home', name: 'Dein Zuhause', cost, bought: s.hour, basePrice: 120000, rent: 0, vacancy: 0, maintenance: 0 });
+  updateMilestones(s);
+  log(s, 'Dein eigenes Zuhause. 250 €/Monat zusätzliche laufende Kosten; keine Mieteinnahmen.', 'good');
+}
+export function hireExecutive(s, id) {
+  const person = EXECUTIVES.find(e => e.id === id);
+  if (!person || !s.entities.holding.founded) throw new Error('Zuerst eine Holding gründen.');
+  if (s.management.team.some(h => h.id === id)) throw new Error('Bereits in deinem Team.');
+  if (s.entities.holding.cash < person.salary * 3 || s.management.arrears > .01) throw new Error('Drei Monatsgehälter müssen in der Holding bereitliegen; offene Teamgehälter zuerst ausgleichen.');
+  s.management.team = s.management.team.filter(h => EXECUTIVES.find(e => e.id === h.id).role !== person.role);
+  s.management.team.push({ id, experience: 0, joined: s.hour });
+  updateMilestones(s);
+  log(s, `${person.name} übernimmt als ${ROLES[person.role]} · ${person.salary} €/Monat.`, 'good');
+}
+export function dismissExecutive(s, id) {
+  if (!s.management.team.some(h => h.id === id)) throw new Error('Person ist nicht im Team.');
+  s.management.team = s.management.team.filter(h => h.id !== id);
+  if (!executive(s, 'credit')) s.management.policy.autoCredit = false;
+  if (!executive(s, 'treasury')) s.management.policy.autoDividend = false;
+  log(s, `${EXECUTIVES.find(e => e.id === id).name} verlässt dein Führungsteam.`);
+}
+export function setDelegation(s, values) {
+  const next = { ...s.management.policy, ...values };
+  if (typeof next.autoCredit !== 'boolean' || typeof next.autoDividend !== 'boolean' || !Number.isFinite(next.maxLoan) || next.maxLoan < 0 || next.maxLoan > 1e7 || !Number.isFinite(next.maxPd) || next.maxPd < .005 || next.maxPd > .2 || !Number.isFinite(next.minCapital) || next.minCapital < .145 || next.minCapital > .5 || !Number.isFinite(next.minLiquidity) || next.minLiquidity < 1 || next.minLiquidity > 3) throw new Error('Delegationsgrenzen prüfen.');
+  if (next.autoCredit && !executive(s, 'credit')) throw new Error('Für Kreditdelegation brauchst du einen Kreditvorstand.');
+  if (next.autoDividend && !executive(s, 'treasury')) throw new Error('Für automatische Ausschüttungen brauchst du einen Finanzvorstand.');
+  s.management.policy = next;
+}
+export function configureProduct(s, product) {
+  if (!s.entities.bank.founded || s.entities.bank.closed) throw new Error('Eine aktive Bank ist erforderlich.');
+  if (typeof product.name !== 'string' || !product.name.trim() || product.name.trim().length > 40 || !['mixed', 'business', 'property'].includes(product.segment) || ![36, 60, 120].includes(product.term) || ![0, .4, .7].includes(product.collateral)) throw new Error('Kreditprodukt prüfen.');
+  s.board.product = { name: product.name.trim(), segment: product.segment, term: product.term, collateral: product.collateral };
+  log(s, `Neues Kreditprodukt: ${s.board.product.name}. Bestehende Kredite behalten ihre Konditionen.`);
+}
+function newLoanTerms(s) {
+  const p = s.bank.policy, product = s.board.product;
+  const collateral = product?.collateral || 0;
+  const segmentRisk = product?.segment === 'business' ? 1.25 : product?.segment === 'property' ? .75 : 1;
+  return { pd: [.009, .025, .065][p.risk] * segmentRisk * (1 - collateral * .4) * (1 - (executive(s, 'risk')?.effectiveness || 0) * .25), weight: [.45, .75, 1.1][p.risk] * (1 - collateral * .25), term: product?.term || [120, 60, 36][p.risk], collateral, demand: (product?.segment === 'business' ? 1.18 : 1) * (1 - collateral * .3) * (1 + (executive(s, 'credit')?.effectiveness || 0) * .15) };
+}
+function createApplication(s) {
+  if (!s.entities.bank.founded || s.entities.bank.closed || s.board.applications.length >= 3) return;
+  const eligible = BORROWERS.filter(b => !s.board.applications.some(a => a.borrowerId === b.id) && !s.bank.loans.some(l => l.borrowerId === b.id));
+  if (!eligible.length) return;
+  const borrower = eligible[Math.floor(random(s) * eligible.length)], relation = s.board.relationships[borrower.id];
+  const scale = clamp(Math.max(5000, bankStats(s).capital * .45), 5000, 250000);
+  const amount = Math.max(3000, Math.round(scale * (.65 + random(s) * .7) / 500) * 500);
+  const pd = clamp(borrower.pd * (.7 + random(s) * .8) * (1 - Math.max(0, relation) * .025), .005, .2);
+  const rival = s.board.rivals[Math.floor(random(s) * s.board.rivals.length)];
+  const rate = clamp(s.macro.rate + .033 + borrower.pd * .24, .025, .2);
+  const rivalRate = Math.max(.02, rival.rate + borrower.pd * .15);
+  const maxRate = Math.max(rate - .005, rivalRate + .004 + Math.max(0, relation) * .002 + (random(s) - .5) * .01);
+  s.board.applications.push({ id: s.serial++, borrowerId: borrower.id, amount, rate, term: s.board.product?.term || 60, collateral: borrower.collateral, pd, signal: clamp(pd + (random(s) - .5) * .04, .005, .2), reviewed: false, created: s.hour, rivalId: rival.id, rivalRate, maxRate, security: random(s) > .25 });
+}
+export function applicationAssessment(s, id) {
+  const application = s.board.applications.find(a => a.id === id);
+  if (!application) throw new Error('Der Kreditantrag ist nicht mehr offen.');
+  const risk = executive(s, 'risk'), creditOfficer = executive(s, 'credit');
+  const precision = application.reviewed ? .92 : Math.max(risk?.effectiveness || 0, (creditOfficer?.effectiveness || 0) * .6) * .7;
+  const estimate = application.signal * (1 - precision) + application.pd * precision;
+  const uncertainty = application.reviewed ? .004 : .025 * (1 - precision);
+  return { estimate, low: Math.max(.001, estimate - uncertainty), high: Math.min(.3, estimate + uncertainty), risk, creditOfficer, reviewCost: Math.max(40, Math.round(application.amount * .005)) };
+}
+export function applicationPreview(s, id, mode = 'standard') {
+  const a = s.board.applications.find(a => a.id === id);
+  if (!a || !['standard', 'secured', 'premium'].includes(mode)) throw new Error('Kreditentscheidung prüfen.');
+  const secured = mode === 'secured', rate = a.rate + (secured ? -.004 : mode === 'premium' ? .015 : 0);
+  const collateral = Math.min(.9, a.collateral + (secured ? .25 : 0));
+  const weight = Math.max(.3, 1 - collateral * .55), pd = a.pd * (secured ? .85 : 1);
+  const stats = bankStats(s), cash = s.entities.bank.cash - a.amount;
+  const capitalRatio = stats.capital / Math.max(1, stats.rwa + a.amount * weight);
+  const liquidBonds = sum(s.entities.bank.assets.filter(x => x.type === 'bond'), x => assetValue(s, x) * .85);
+  const liquidity = (cash + liquidBonds) / Math.max(1, s.bank.deposits * .2 + s.entities.bank.debt * .1);
+  let blocked = '';
+  if (!s.entities.bank.founded || s.entities.bank.closed) blocked = 'Bank ist nicht aktiv.';
+  else if (secured && !a.security) blocked = 'Der Kunde hat keine zusätzlichen Sicherheiten.';
+  else if (cash < s.bank.deposits * .2) blocked = 'Kasse für Kredit und 20 % Einlagenpuffer reicht nicht.';
+  else if (capitalRatio < .145) blocked = 'Kapitalquote würde unter 14,5 % fallen.';
+  else if (liquidity < 1) blocked = 'Liquidität würde unter 100 % fallen.';
+  return { rate, collateral, weight, pd, capitalRatio, liquidity, blocked, accepted: rate <= a.maxRate, estimate: applicationAssessment(s, id).estimate * (secured ? .85 : 1) };
+}
+function recordDecision(s, a, outcome, text) {
+  s.board.applications = s.board.applications.filter(x => x.id !== a.id);
+  s.board.decisions.unshift({ id: a.id, borrowerId: a.borrowerId, outcome, text, hour: s.hour });
+  s.board.decisions.length = Math.min(12, s.board.decisions.length);
+  log(s, `${BORROWERS.find(b => b.id === a.borrowerId).name}: ${text}`, outcome === 'approved' ? 'good' : 'neutral');
+}
+export function reviewApplication(s, id) {
+  const a = s.board.applications.find(x => x.id === id), assessment = applicationAssessment(s, id);
+  if (a.reviewed) throw new Error('Der Antrag wurde bereits vertieft geprüft.');
+  if (assessment.reviewCost > available(s, 'bank')) throw new Error('Für die Prüfung fehlt frei verfügbares Bankkapital.');
+  spend(s, 'bank', 'costs', assessment.reviewCost); a.reviewed = true;
+}
+export function decideApplication(s, id, mode) {
+  const a = s.board.applications.find(x => x.id === id);
+  if (!a) throw new Error('Der Kreditantrag ist nicht mehr offen.');
+  if (mode === 'reject') {
+    s.board.relationships[a.borrowerId] = Math.max(-5, s.board.relationships[a.borrowerId] - 1);
+    s.board.rivals.find(r => r.id === a.rivalId).won++;
+    recordDecision(s, a, 'rejected', `Abgelehnt. ${RIVALS[a.rivalId]} übernimmt die Anfrage.`); return 'rejected';
+  }
+  const p = applicationPreview(s, id, mode);
+  if (p.blocked) throw new Error(p.blocked);
+  if (!p.accepted) {
+    s.board.rivals.find(r => r.id === a.rivalId).won++;
+    s.board.relationships[a.borrowerId] = Math.max(-5, s.board.relationships[a.borrowerId] - 1);
+    recordDecision(s, a, 'lost', 'Der Kunde lehnt den höheren Zins ab und wechselt zur Konkurrenz.'); return 'lost';
+  }
+  s.entities.bank.cash -= a.amount;
+  s.bank.loans.push({ amount: a.amount, original: a.amount, rate: p.rate, pd: p.pd, weight: p.weight, remaining: a.term * 720, vintage: Math.floor(s.hour / 720), borrowerId: a.borrowerId, caseId: a.id, collateral: p.collateral, productName: s.board.product?.name || 'Firmenkredit', distressed: false, rescued: false });
+  receive(s, 'bank', 'income', a.amount * .006);
+  s.board.relationships[a.borrowerId] = Math.min(10, s.board.relationships[a.borrowerId] + 1);
+  recordDecision(s, a, 'approved', `${Math.round(a.amount).toLocaleString('de-DE')} € bewilligt${mode === 'secured' ? ' · zusätzliche Sicherheiten' : ''}.`);
+  return 'approved';
+}
+export function resolveCreditCrisis(s, caseId, choice) {
+  const loan = s.bank.loans.find(l => l.caseId === caseId && l.distressed);
+  if (!loan || !['restructure', 'rescue', 'liquidate'].includes(choice)) throw new Error('Krisenfall prüfen.');
+  const borrower = BORROWERS.find(b => b.id === loan.borrowerId);
+  if (choice === 'liquidate') {
+    const recovery = loan.amount * Math.min(.85, .2 + loan.collateral * .7);
+    s.entities.bank.cash += recovery; add(s, 'bank', 'losses', loan.amount - recovery);
+    s.bank.loans = s.bank.loans.filter(l => l !== loan);
+    s.board.relationships[loan.borrowerId] = Math.max(-5, s.board.relationships[loan.borrowerId] - 2);
+    log(s, `${borrower.name}: Sicherheiten verwertet, ${Math.round(recovery).toLocaleString('de-DE')} € zurück.`, 'bad');
+  } else {
+    if (choice === 'rescue') {
+      const extra = loan.amount * .2;
+      const b = bankStats(s);
+      if (s.entities.bank.cash - extra < s.bank.deposits * .2 || b.capital / (b.rwa + extra * loan.weight) < .145) throw new Error('Zusätzliches Rettungskapital würde die Bankpuffer unterschreiten.');
+      s.entities.bank.cash -= extra; loan.amount += extra; loan.pd *= .6;
+    } else {
+      const haircut = loan.amount * .15;
+      loan.amount -= haircut; add(s, 'bank', 'losses', haircut); loan.pd *= .8; loan.rate *= .8;
+    }
+    loan.remaining += 12 * 720; loan.distressed = false; loan.rescued = true;
+    s.board.relationships[loan.borrowerId] = Math.min(10, s.board.relationships[loan.borrowerId] + 1);
+    log(s, `${borrower.name}: ${choice === 'rescue' ? '20 % zusätzliches Kapital' : '15 % Forderungsverzicht und Zinssenkung'} · Laufzeit um ein Jahr verlängert.`);
+  }
+}
+export function fundingStats(s) {
+  const capital = Math.max(0, equity(s, 'holding') + Math.max(0, equity(s, 'bank')) + Math.max(0, equity(s, 'insurance')));
+  const monthly = sum(s.financing.notes, n => n.balance * (n.floating ? s.macro.rate + n.spread : n.rate) / 12 + n.original / n.term);
+  const overdue = s.financing.notes.some(n => n.remaining <= 0 && n.balance > .01 || n.arrears > .01);
+  const covenant = s.entities.holding.debt > capital * .9 + .01;
+  return { capital, monthly, limit: overdue || covenant ? 0 : Math.max(0, Math.min(1e7, capital * .6 - s.entities.holding.debt)), reserve: monthly * 3, overdue, covenant };
+}
+export function drawFunding(s, amount, kind) {
+  if (!s.entities.holding.founded || !['fixed', 'floating'].includes(kind) || !Number.isFinite(amount) || amount < 5000 || amount % 1000 !== 0 || s.financing.notes.length >= 12) throw new Error('Finanzierung in 1.000-€-Schritten ab 5.000 € wählen (maximal zwölf Kredite).');
+  if (amount > fundingStats(s).limit) throw new Error('Die Kreditlinie beträgt höchstens 60 % des Konzern-Eigenkapitals ohne Privatvermögen; offene Raten zuerst ausgleichen.');
+  const spread = (kind === 'fixed' ? .035 : .025) - (executive(s, 'treasury')?.effectiveness || 0) * .01;
+  const rate = s.macro.rate + spread, term = kind === 'fixed' ? 36 : 24;
+  s.financing.notes.push({ id: s.serial++, balance: amount, original: amount, rate, spread, floating: kind === 'floating', term, remaining: term * 720, arrears: 0 });
+  s.entities.holding.cash += amount; s.entities.holding.debt += amount;
+  spend(s, 'holding', 'costs', amount * .01);
+  log(s, `${Math.round(amount).toLocaleString('de-DE')} € Holdingkredit · ${term} Monate · ${kind === 'fixed' ? 'fester' : 'variabler'} Zins.`, 'good');
+}
+export function repayFunding(s, id) {
+  const note = s.financing.notes.find(n => n.id === id);
+  if (!note || s.entities.holding.cash < note.balance) throw new Error('Für die vollständige Rückzahlung fehlt Holdingliquidität.');
+  s.entities.holding.cash -= note.balance; s.entities.holding.debt = Math.max(0, s.entities.holding.debt - note.balance);
+  s.financing.notes = s.financing.notes.filter(n => n.id !== id);
+  log(s, 'Holdingkredit vollständig zurückgezahlt.', 'good');
+}
+function strategyHour(s) {
+  const holding = s.entities.holding;
+  for (const note of s.financing.notes) {
+    const interest = note.balance * (note.floating ? s.macro.rate + note.spread : note.rate) / YEAR;
+    const paidInterest = Math.min(Math.max(0, holding.cash), interest);
+    holding.cash -= paidInterest; add(s, 'holding', 'interest', interest);
+    note.balance += interest - paidInterest; holding.debt += interest - paidInterest;
+    note.arrears += interest - paidInterest;
+    const due = note.remaining <= 1 ? note.balance : Math.min(note.balance, note.original / (note.term * 720) + note.arrears);
+    const paid = Math.min(Math.max(0, holding.cash), due);
+    holding.cash -= paid; holding.debt = Math.max(0, holding.debt - paid); note.balance -= paid;
+    // Arrears are part of the balance, never an additional liability.
+    note.arrears = Math.min(note.balance, Math.max(0, due - paid));
+    note.remaining = Math.max(0, note.remaining - 1);
+  }
+  s.financing.notes = s.financing.notes.filter(n => n.balance > .001);
+  const due = payroll(s) / 720 + Math.min(s.management.arrears, Math.max(100, payroll(s)) / 720);
+  const paid = Math.min(Math.max(0, holding.cash), due);
+  spend(s, 'holding', 'costs', paid);
+  // Accrue wages as a liability, retaining a true holding balance sheet.
+  const newlyOwed = payroll(s) / 720;
+  s.management.arrears = Math.max(0, s.management.arrears + newlyOwed - paid);
+  holding.debt = Math.max(0, holding.debt + newlyOwed - paid);
+  add(s, 'holding', 'costs', newlyOwed - paid);
+}
+function updateMilestones(s) {
+  const stats = careerStats(s);
+  const reached = { founder: s.entities.holding.founded, banker: s.entities.bank.founded, team: s.management.team.length > 0, runway: stats.runway >= 6, independent: s.jobIncome === 0, home: stats.ownsHome, freedom: stats.freedom };
+  const labels = { founder: 'Deine eigene Holding', banker: 'Deine eigene Bank', team: 'Ein eigenes Führungsteam', runway: 'Sechs Monate private Sicherheit', independent: 'Dein Jobausstieg', home: 'Dein eigenes Zuhause', freedom: 'Finanzielle Unabhängigkeit: sechs gedeckte Monate und sechs Monate Reserve' };
+  for (const [key, completed] of Object.entries(reached)) if (completed && !s.career.milestones.includes(key)) { s.career.milestones.push(key); log(s, `Lebensziel erreicht: ${labels[key]}.`, 'good'); }
+}
+function strategyMonth(s) {
+  const r = s.lastReport.rows.private;
+  s.career.incomeHistory.push({ month: s.lastReport.month, income: Math.max(0, r.income - s.career.jobEarned - r.tax + s.career.dividends), expenses: privateCosts(s) });
+  s.career.incomeHistory = s.career.incomeHistory.slice(-6); s.career.jobEarned = 0; s.career.dividends = 0;
+  updateMilestones(s);
+  for (const hire of s.management.team) hire.experience = Math.min(120, hire.experience + 1);
+  if (s.management.arrears > payroll(s) * 3 && s.management.team.length) {
+    s.management.team = []; s.management.policy.autoCredit = false; s.management.policy.autoDividend = false;
+    log(s, 'Drei Monatsgehälter offen. Dein Führungsteam ist zurückgetreten; die Gehaltsschuld bleibt bestehen.', 'bad');
+  }
+  for (const rival of s.board.rivals) rival.rate = clamp(s.macro.rate + (rival.id === 'direkt' ? .025 : .04) + s.macro.stress * .012, .02, .25);
+  if (s.entities.bank.founded && !s.entities.bank.closed) {
+    createApplication(s);
+    if (s.management.policy.autoCredit && executive(s, 'credit')) {
+      const policy = s.management.policy;
+      for (const a of [...s.board.applications]) {
+        const preview = applicationPreview(s, a.id);
+        if (a.amount <= policy.maxLoan && applicationAssessment(s, a.id).high <= policy.maxPd && preview.capitalRatio >= policy.minCapital && preview.liquidity >= policy.minLiquidity && !preview.blocked && preview.accepted) decideApplication(s, a.id, 'standard');
+      }
+    }
+  }
+  if (s.management.policy.autoDividend && executive(s, 'treasury')) {
+    const bank = bankStats(s), policy = s.management.policy;
+    const cashBuffer = Math.max(s.bank.deposits * .2, policy.minLiquidity * (s.bank.deposits * .2 + s.entities.bank.debt * .1));
+    const amount = Math.max(0, Math.min(s.lastReport.rows.bank.profit * .5, available(s, 'bank'), s.entities.bank.cash - cashBuffer, bank.capital - bank.rwa * policy.minCapital));
+    if (amount > 1 && s.entities.bank.founded && !s.entities.bank.closed) transfer(s, 'bank', 'holding', amount);
+  }
+}
+
 export function buyAsset(s, owner, offerId, face = 100000) {
   if (!OWNERS.includes(owner) || !Number.isFinite(face) || face <= 0 || s.entities[owner].closed) throw new Error('Kauf nicht möglich.');
   const q = quotes(s).find(x => x.id === offerId);
@@ -256,20 +549,25 @@ function bankHour(s) {
   receive(s, 'bank', 'income', b.clients * 3.5 / 720 + e.cash * Math.max(0, s.macro.rate - .007) / YEAR);
   spend(s, 'bank', 'costs', (Math.max(100, b.clients * 5.94) + p.marketing) / 720 + b.clients * .65 / 720);
   for (const l of b.loans) {
+    if (l.distressed) continue; // Pending restructurings tie up capital without producing income.
     const principal = Math.min(l.amount, l.amount / Math.max(1, l.remaining));
     receive(s, 'bank', 'income', l.amount * l.rate / YEAR);
     l.amount -= principal; l.remaining--; e.cash += principal;
   }
-  b.loans = b.loans.filter(l => l.amount > .01 && l.remaining > 0);
-  const risk = p.risk, weight = [.45, .75, 1.1][risk], pd = [.009, .025, .065][risk];
-  const demand = clamp(1 - (p.spread - .035) * 18 + s.macro.growth * 6 + risk * .18, .05, 2);
+  for (const loan of b.loans) if (loan.borrowerId && loan.amount <= .01 && !loan.distressed && !loan.failed) {
+    s.board.relationships[loan.borrowerId] = Math.min(10, s.board.relationships[loan.borrowerId] + 1);
+    log(s, `${BORROWERS.find(x => x.id === loan.borrowerId).name} hat den Kredit zurückgezahlt.`, 'good');
+  }
+  b.loans = b.loans.filter(l => l.amount > .01 && (l.remaining > 0 || l.distressed));
+  const risk = p.risk, terms = newLoanTerms(s), { weight, pd } = terms;
+  const demand = clamp(1 - (p.spread - .035) * 18 + s.macro.growth * 6 + risk * .18, .05, 2) * terms.demand;
   const capacity = Math.max(0, Math.min(e.cash - b.deposits * .22, (stats.capital / .145 - stats.rwa) / weight));
   const origin = Math.min(capacity, (Math.max(1000, b.clients * 100) + stats.growth.paid * 3500) * demand / 720);
   if (origin > 0) {
     const vintage = Math.floor(s.hour / 720), rate = Math.max(.015, s.macro.rate + p.spread + risk * .006);
-    let l = b.loans.find(x => x.vintage === vintage && x.risk === risk && Math.abs(x.rate - rate) < .00001);
+    let l = b.loans.find(x => !x.borrowerId && x.vintage === vintage && x.risk === risk && x.productName === (s.board.product?.name || '') && x.collateral === terms.collateral && x.initialTerm === terms.term && Math.abs(x.pd - pd) < .000001 && Math.abs(x.rate - rate) < .00001);
     if (!l) {
-      l = { amount: 0, rate, pd, weight, remaining: (risk === 0 ? 120 : risk === 1 ? 60 : 36) * 720, vintage, risk };
+      l = { amount: 0, rate, pd, weight, remaining: terms.term * 720, vintage, risk, collateral: terms.collateral, initialTerm: terms.term, productName: s.board.product?.name || '' };
       b.loans.push(l);
     }
     l.amount += origin; e.cash -= origin;
@@ -299,7 +597,22 @@ function dailyRisk(s) {
   const b = s.bank, i = s.insurance;
   if (!s.entities.bank.closed) {
     for (const l of b.loans) {
+      if (l.distressed) continue;
       const pd = clamp(l.pd * (1 + Math.max(0, -.01 - s.macro.growth) * 22 + s.macro.stress * 2), 0, .7);
+      if (l.borrowerId) {
+        if (random(s) < pd / 360) {
+          if (!l.rescued) {
+            l.distressed = true;
+            log(s, `${BORROWERS.find(x => x.id === l.borrowerId).name}: Zahlungsschwierigkeiten. Eine Entscheidung im Kreditausschuss ist erforderlich.`, 'bad');
+          } else {
+            const recovery = l.amount * Math.min(.85, .2 + l.collateral * .7);
+            s.entities.bank.cash += recovery; add(s, 'bank', 'losses', l.amount - recovery); l.amount = 0; l.failed = true;
+            s.board.relationships[l.borrowerId] = Math.max(-5, s.board.relationships[l.borrowerId] - 2);
+            log(s, `${BORROWERS.find(x => x.id === l.borrowerId).name}: Rettung gescheitert, Sicherheiten verwertet.`, 'bad');
+          }
+        }
+        continue;
+      }
       const count = poisson(s, l.amount / 30000 * pd / 360);
       const defaulted = Math.min(l.amount, count * 30000);
       const recovery = defaulted * clamp(.57 + s.macro.growth * 2 - s.macro.stress * .18, .2, .7);
@@ -359,7 +672,7 @@ function resolveDistress(s) {
       // Limited liability: the parent's cash is never automatically used.
       const loss = Math.max(0, equity(s, id));
       e.cash = 0; e.debt = 0; e.assets = []; e.closed = true;
-      if (id === 'bank') { s.bank.deposits = 0; s.bank.clients = 0; s.bank.loans = []; }
+      if (id === 'bank') { s.bank.deposits = 0; s.bank.clients = 0; s.bank.loans = []; s.board.applications = []; }
       else { s.insurance.reserves = 0; s.insurance.clients = [0, 0, 0]; }
       add(s, id, 'losses', loss);
       log(s, `${NAMES[id]} abgewickelt. Beteiligung verloren; keine automatische Haftung der Holding.`, 'bad');
@@ -389,6 +702,7 @@ function monthEnd(s) {
   m.property = clamp(m.property * Math.exp((m.inflation + m.growth - m.rate * .65) / 12 + normal(s) * .014), .3, 6);
   if (m.stress > .5 && random(s) < .25) log(s, 'Kreditstress: höhere Ausfallrisiken und Risikoaufschläge.', 'bad');
   const month = Math.floor(s.hour / 720);
+  strategyMonth(s);
   s.history.push({ month, wealth: wealth(s) });
   if (s.history.length > 120) s.history.splice(1, s.history.length - 120);
   for (const target of [30000, 50000, 100000, 250000, 500000, 1000000, 2500000, 5000000, 10000000, 25000000]) {
@@ -399,13 +713,15 @@ export function advanceHours(s, hours) {
   if (!Number.isInteger(hours) || hours < 0 || hours > 121000) throw new Error('Ungültige Zeitspanne.');
   for (let n = 0; n < hours; n++) {
     s.hour++;
+    strategyHour(s);
     bankHour(s); insuranceHour(s);
     for (const id of OWNERS) if (!s.entities[id].closed && s.entities[id].founded) assetsHour(s, id);
     // Private consumption and holding overhead consume only available liquidity.
-    spend(s, 'private', 'costs', Math.min(s.entities.private.cash, 1500 / 720));
+    spend(s, 'private', 'costs', Math.min(Math.max(0, s.entities.private.cash), privateCosts(s) / 720));
     const overhead = Math.max(25, Math.min(600, (equity(s, 'bank') + equity(s, 'insurance')) * .0001));
-    if (s.entities.holding.founded && (s.entities.bank.founded || s.entities.insurance.founded || s.entities.holding.assets.length)) spend(s, 'holding', 'costs', Math.min(s.entities.holding.cash, overhead / 720));
+    if (s.entities.holding.founded && (s.entities.bank.founded || s.entities.insurance.founded || s.entities.holding.assets.length)) spend(s, 'holding', 'costs', Math.min(Math.max(0, s.entities.holding.cash), overhead / 720));
     receive(s, 'private', 'income', s.jobIncome / 720);
+    s.career.jobEarned += s.jobIncome / 720;
     const salary = Math.max(0, Math.min(s.salary / 720, s.entities.holding.cash));
     spend(s, 'holding', 'costs', salary);
     receive(s, 'private', 'income', salary);
@@ -472,11 +788,17 @@ export function stressTest(s, severity = 1) {
   return { delta: wealth(t) - before, capital: Object.fromEntries(OWNERS.map(id => [id, equity(t, id)])), bank: bankStats(t), insurance: insuranceStats(t) };
 }
 export function validateSave(input) {
-  if (typeof input !== 'object' || !input || ![1, VERSION].includes(input.version)) throw new Error('Unbekannter Spielstand.');
+  if (typeof input !== 'object' || !input || ![1, 2, VERSION].includes(input.version)) throw new Error('Unbekannter Spielstand.');
   const s = structuredClone(input);
+  const migrated = s.version !== VERSION;
   if (s.version === 1) {
-    s.version = VERSION; s.jobIncome = 0;
+    s.version = 2; s.jobIncome = 0;
     for (const id of OWNERS) { if (!s.entities?.[id]) throw new Error('Spielstand ist beschädigt.'); s.entities[id].founded = true; }
+  }
+  if (s.version === 2) {
+    s.version = VERSION; s.career = careerState(s.jobIncome); s.management = managementState(); s.financing = { notes: [] }; s.board = boardState();
+    // The existing month's income predates this feature; exclude it from independence evidence.
+    s.career.jobEarned = Math.max(0, s.report?.private?.income || 0);
   }
   const number = (v, min = -1e15, max = 1e15) => typeof v === 'number' && Number.isFinite(v) && v >= min && v <= max;
   const fail = () => { throw new Error('Spielstand ist beschädigt.'); };
@@ -497,6 +819,49 @@ export function validateSave(input) {
   }
   if (!s.bank || !Array.isArray(s.bank.loans) || s.bank.loans.length > 1000 || !number(s.bank.deposits, 0) || !number(s.bank.clients, 0)) fail();
   for (const l of s.bank.loans) if (!number(l.amount, 0) || !number(l.rate, 0, 1) || !number(l.pd, 0, 1) || !number(l.weight, 0, 2) || !number(l.remaining, 0, 200000) || !number(l.vintage, -1, 1e9)) fail();
+  const shortText = (v, max = 80) => typeof v === 'string' && v.length > 0 && v.length <= max;
+  const borrowerId = id => BORROWERS.some(b => b.id === id);
+  const uniqueId = id => {
+    if (!Number.isInteger(id) || !number(id, 1, s.serial - 1) || ids.has(id)) fail();
+    ids.add(id);
+  };
+  const c = s.career, management = s.management, board = s.board;
+  if (!c || !Object.hasOwn(LIFE_GOALS, c.goal) || !Number.isInteger(c.lifestyle) || !LIFESTYLES[c.lifestyle] || !['full', 'part', 'independent'].includes(c.job) || !number(c.jobEarned, 0) || !number(c.dividends, 0) || !Array.isArray(c.incomeHistory) || c.incomeHistory.length > 6 || !c.incomeHistory.every(m => number(m.month, 0, s.hour / 720) && number(m.income, 0) && number(m.expenses, 1)) || !Array.isArray(c.milestones) || c.milestones.length > 7 || new Set(c.milestones).size !== c.milestones.length || !c.milestones.every(x => ['founder', 'banker', 'team', 'runway', 'independent', 'home', 'freedom'].includes(x))) fail();
+  if (!management || !Array.isArray(management.team) || management.team.length > 3 || !number(management.arrears, 0)) fail();
+  const roles = new Set();
+  for (const hire of management.team) {
+    const person = EXECUTIVES.find(e => e.id === hire.id);
+    if (!person || roles.has(person.role) || !number(hire.experience, 0, 120) || !number(hire.joined, 0, s.hour)) fail();
+    roles.add(person.role);
+  }
+  const p = management.policy;
+  if (!p || typeof p.autoCredit !== 'boolean' || typeof p.autoDividend !== 'boolean' || !number(p.maxLoan, 0, 1e7) || !number(p.maxPd, .005, .2) || !number(p.minCapital, .145, .5) || !number(p.minLiquidity, 1, 3) || (p.autoCredit && !roles.has('credit')) || (p.autoDividend && !roles.has('treasury'))) fail();
+  if (!board || !Array.isArray(board.applications) || board.applications.length > 3 || !Array.isArray(board.decisions) || board.decisions.length > 12 || !board.relationships || !BORROWERS.every(b => number(board.relationships[b.id], -5, 10)) || !Array.isArray(board.rivals) || board.rivals.length !== 2 || new Set(board.rivals.map(r => r.id)).size !== 2 || !board.rivals.every(r => Object.hasOwn(RIVALS, r.id) && number(r.won, 0, 1e9) && number(r.rate, .02, .25))) fail();
+  if (board.product !== null && (!shortText(board.product?.name, 40) || !['mixed', 'business', 'property'].includes(board.product.segment) || ![36, 60, 120].includes(board.product.term) || ![0, .4, .7].includes(board.product.collateral))) fail();
+  const customerCases = new Set();
+  for (const a of board.applications) {
+    uniqueId(a.id);
+    if (!borrowerId(a.borrowerId) || customerCases.has(a.borrowerId) || !number(a.amount, 3000, 1e7) || !number(a.rate, .001, .3) || ![36, 60, 120].includes(a.term) || !number(a.collateral, 0, .9) || !number(a.pd, .001, 1) || !number(a.signal, .001, 1) || typeof a.reviewed !== 'boolean' || !number(a.created, 0, s.hour) || !Object.hasOwn(RIVALS, a.rivalId) || !number(a.rivalRate, .001, .3) || !number(a.maxRate, .001, .3) || typeof a.security !== 'boolean') fail();
+    customerCases.add(a.borrowerId);
+  }
+  for (const l of s.bank.loans) {
+    if (l.borrowerId !== undefined) {
+      uniqueId(l.caseId);
+      if (!borrowerId(l.borrowerId) || customerCases.has(l.borrowerId) || !number(l.original, 1) || !number(l.collateral, 0, .9) || typeof l.distressed !== 'boolean' || typeof l.rescued !== 'boolean' || !shortText(l.productName, 40)) fail();
+      customerCases.add(l.borrowerId);
+    }
+    if (l.collateral !== undefined && !number(l.collateral, 0, .9)) fail();
+    if (l.productName !== undefined && (typeof l.productName !== 'string' || l.productName.length > 40)) fail();
+  }
+  for (const d of board.decisions) if (!Number.isInteger(d.id) || !number(d.id, 1, s.serial - 1) || !borrowerId(d.borrowerId) || !['approved', 'rejected', 'lost'].includes(d.outcome) || !shortText(d.text, 300) || !number(d.hour, 0, s.hour)) fail();
+  if (!s.financing || !Array.isArray(s.financing.notes) || s.financing.notes.length > 12) fail();
+  for (const n of s.financing.notes) {
+    uniqueId(n.id);
+    if (!number(n.balance, 0) || !number(n.original, 5000, 1e7) || !number(n.rate, .001, .3) || !number(n.spread, .001, .1) || typeof n.floating !== 'boolean' || ![24, 36].includes(n.term) || !number(n.remaining, 0, n.term * 720) || !number(n.arrears, 0, n.balance + .01)) fail();
+  }
+  if (sum(s.financing.notes, n => n.balance) + management.arrears > s.entities.holding.debt + .1) fail();
+  const homes = s.entities.private.assets.filter(a => a.offerId === 'home');
+  if (homes.length > 1 || homes.some(a => a.type !== 'property' || a.rent !== 0 || a.maintenance !== 0) || OWNERS.filter(id => id !== 'private').some(id => s.entities[id].assets.some(a => a.offerId === 'home'))) fail();
   if (!s.insurance || !number(s.insurance.reserves, 0) || !number(s.insurance.reputation, 0, 1) || !Array.isArray(s.insurance.clients) || s.insurance.clients.length !== 3 || !s.insurance.clients.every(x => number(x, 0, 1e9))) fail();
   for (const id of ['bank', 'insurance']) {
     const limits = id === 'bank' ? { depositRate: [0, .08], spread: [.015, .1], risk: [0, 2], marketing: [0, 30000] } : { price: [.8, 1.6], reinsurance: [0, .9], marketing: [0, 30000], mix: [0, 2] };
@@ -507,5 +872,6 @@ export function validateSave(input) {
     if (!number(s.lastReport?.month, 0)) fail();
     for (const id of OWNERS) for (const key of ['income', 'interest', 'costs', 'losses', 'tax', 'investment', 'profit']) if (!number(s.lastReport?.rows?.[id]?.[key])) fail();
   }
+  if (migrated && s.entities.bank.founded && !s.entities.bank.closed) createApplication(s);
   return s;
 }

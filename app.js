@@ -1,5 +1,6 @@
 import { createGame, catchUp, wealth, equity, quotes, assetValue, available, bankStats, insuranceStats, transfer, buyAsset, sellAsset, setPolicy, foundCompany, validateSave, runningProfit, expectedReturn, stressTest, OWNERS, NAMES, LINES, HOUR_MS } from './engine.js';
 import { bindLiveText, createLiveRenderer } from './ui.js';
+import { LIFE_GOALS, LIFESTYLES, EXECUTIVES, ROLES, BORROWERS, RIVALS, careerStats, setLife, buyHome, executive, payroll, hireExecutive, dismissExecutive, setDelegation, configureProduct, applicationAssessment, applicationPreview, reviewApplication, decideApplication, resolveCreditCrisis, fundingStats, drawFunding, repayFunding } from './engine.js';
 
 const $ = s => document.querySelector(s);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -99,7 +100,7 @@ function overview() {
   const w = wealth(state), delta = w - state.history[0].wealth;
   const { target, progress } = goal(w);
   return `${offlineBanner()}<section class="hero"><div class="hero-top"><span>Dein Gesamtvermögen</span>${button(icon('info'), 'wealth-help', 'icon-button', 'aria-label="Vermögen verstehen"')}</div><div class="hero-value" data-live="wealth">${eur(w)}</div><div class="hero-change">${live('wealth-change', signed(delta))} <span>seit Gründung</span></div>${chart()}<div class="hero-bottom"><span>Nächstes Ziel <b data-live="goal-target">${compact(target)}</b></span><span data-live="goal-progress">${Math.round(progress)} %</span></div><div class="progress"><i style="width:${progress}%"></i></div></section>
-    ${macroStrip()}
+    ${macroStrip()}${careerCard()}
     ${section('Dein Unternehmensnetz', '<span class="eyebrow">100 % in deiner Hand</span>')}
     <div class="entity-grid">${OWNERS.map(id => entityCard(id)).join('')}</div>
     <div class="quick-actions">${state.entities.holding.founded ? button(`${icon('arrow')} Kapital bewegen`, 'transfer', 'soft-button', 'data-from="private" data-to="holding"') : button(`${icon('plus')} Holding gründen`, 'nav', 'soft-button', 'data-view="holding"')}${button(`${icon('market')} Investieren`, 'go-market', 'soft-button')}</div>
@@ -121,6 +122,7 @@ function holding() {
   const subsidiaries = Math.max(0, equity(state, 'bank')) + Math.max(0, equity(state, 'insurance'));
   return `${entityHead('holding', 'Deine Schaltzentrale')}
     <div class="metrics two">${metric('Beteiligungen', compact(subsidiaries), 'Bank + Versicherung', '', 'holding-subsidiaries')}${metric('Frei verfügbar', compact(available(state, 'holding')), 'für Kapital & Anlagen', '', 'holding-free')}</div>
+    <div class="quick-actions">${button('Führungsteam', 'team', 'soft-button')}${button('Finanzierung', 'funding', 'soft-button')}${button('Dein Leben', 'private', 'soft-button')}</div>
     ${section('Kapitalallokation')}
     <div class="panel">${OWNERS.filter(x => x !== 'holding').map(id => `<button class="capital-row" data-action="${state.entities[id].founded && !state.entities[id].closed ? 'transfer' : 'nav'}" data-view="${id}" data-from="holding" data-to="${id}"><span class="mini-icon">${icon(id)}</span><span>${id === 'private' ? 'An dich ausschütten' : `${NAMES[id]} ${state.entities[id].founded && !state.entities[id].closed ? 'kapitalisieren' : 'gründen'}`}<small>${id === 'private' ? '25 % Ausschüttungssteuer' : state.entities[id].founded && !state.entities[id].closed ? 'Eigenkapital zuführen' : `Ab ${id === 'bank' ? '20.000' : '10.000'} € Eigenkapital`}</small></span>${icon('arrow')}</button>`).join('')}</div>
     <div class="quick-actions">${button('Privatkapital einzahlen', 'transfer', 'soft-button', 'data-from="private" data-to="holding"')}${button(`${icon('plus')} Anlage kaufen`, 'go-market', 'soft-button', 'data-owner="holding"')}</div>
@@ -134,6 +136,8 @@ function bank() {
   return `${entityHead('bank', 'Einlagen → Kredite → Zinsmarge')}${macroStrip()}
     <div class="warning" data-company-warning ${warn ? '' : 'hidden'}>Kapital oder Liquidität knapp. Ausschüttung gesperrt.</div>
     <div class="metrics two">${metric('Kapitalquote', pct(b.capitalRatio), 'Ziel ≥ 14 %', b.capitalRatio < .14 ? 'negative' : '', 'bank-capital')}${metric('Liquidität', pct(b.liquidity, 0), 'Ziel ≥ 100 %', b.liquidity < 1 ? 'negative' : '', 'bank-liquidity')}</div>
+    <button class="strategy-card" data-action="board"><span class="eyebrow">Dein Kreditausschuss</span><strong>${live('board-pending', `${state.board.applications.length} Anträge · ${state.bank.loans.filter(l => l.distressed).length} Krisenfälle`)}</strong><span>Kundenakten prüfen, Konditionen wählen und Beziehungen aufbauen ${icon('chevron')}</span></button>
+    <div class="quick-actions">${button('Eigenes Kreditprodukt', 'product', 'soft-button')}${button('Führungsteam', 'team', 'soft-button')}</div>
     ${section('Steuerung', button(icon('info'), 'bank-help', 'icon-button', 'aria-label="Bankmodell erklären"'))}
     <div class="panel controls">${range('bank', 'depositRate', 'Einlagenzins', p.depositRate, 0, .08, .0001, pct(p.depositRate, 2), 'Höher = mehr Einlagen, höhere Zinskosten')}${range('bank', 'spread', 'Kreditaufschlag', p.spread, .015, .1, .0001, pct(p.spread, 2), 'Höher = mehr Marge, weniger Nachfrage')}
     <div class="control"><div class="control-label"><label>Kreditrisiko</label></div>${segmented('risk', ['Defensiv', 'Balance', 'Offensiv'], p.risk, 'bank')}<small>Neugeschäft · Risiko, Nachfrage und Kapitalbedarf</small></div>
@@ -179,7 +183,7 @@ function portfolio(id, bare = false) {
   const assets = state.entities[id].assets;
   return `<div class="portfolio" data-owner="${id}" data-bare="${bare}" data-positions="${assets.map(a => a.id).join(',')}">${bare ? '' : section('Anlagen', `<span class="eyebrow">${assets.length} Positionen</span>`)}<div class="panel">${assets.length ? assets.map(a => `<button class="asset-row" data-action="position" data-owner="${id}" data-id="${a.id}"><span class="mini-icon">${icon(a.type)}</span><span>${esc(a.name)}<small data-live="asset-${a.id}-meta">${assetMeta(a)}</small></span><span><b data-live="asset-${a.id}-value">${compact(assetValue(state, a))}</b><small data-live="asset-${a.id}-change" class="${tone(assetValue(state, a) - a.cost)}">${signed(assetValue(state, a) - a.cost)}</small></span>${icon('chevron')}</button>`).join('') : `<div class="empty">${icon('market')}<span>Noch kein Kapital investiert.</span>${button('Markt öffnen', 'go-market', 'text-button', `data-owner="${id}"`)}</div>`}</div></div>`;
 }
-function assetMeta(a) { return a.type === 'bond' ? `${pct(a.coupon)} Kupon · ${Math.ceil(a.remaining / 720)} Mon.` : a.type === 'property' ? 'Mieteinnahmen' : sProjectStatus(a); }
+function assetMeta(a) { return a.type === 'bond' ? `${pct(a.coupon)} Kupon · ${Math.ceil(a.remaining / 720)} Mon.` : a.type === 'property' ? a.offerId === 'home' ? 'Dein Zuhause · 250 €/Monat' : 'Mieteinnahmen' : sProjectStatus(a); }
 function sProjectStatus(a) { return state.hour - a.bought < a.build * 720 ? `Bau · noch ${Math.ceil(a.build - (state.hour - a.bought) / 720)} Monate` : 'In Betrieb'; }
 function reportBlock(id) {
   const r = state.lastReport?.rows[id];
@@ -211,6 +215,10 @@ function refreshLiveView({ interacting = false } = {}) {
     const w = wealth(state), target = goal(w);
     write('wealth', eur(w)); write('wealth-change', signed(w - state.history[0].wealth));
     write('goal-target', compact(target.target)); write('goal-progress', `${Math.round(target.progress)} %`);
+    const life = careerStats(state);
+    write('life-progress', `${Math.round(life.progress * 100)} %`);
+    write('life-target', LIFE_GOALS[state.career.goal]);
+    write('life-summary', `${numbers[1].format(life.runway)} Monate Reserve · ${eur(life.independentIncome)} eigenes Einkommen/Mon.`);
     const progress = $('.hero .progress i'); if (progress) progress.style.width = `${target.progress}%`;
     for (const id of OWNERS) {
       const e = state.entities[id];
@@ -245,6 +253,7 @@ function refreshLiveView({ interacting = false } = {}) {
     write('bank-deposits', compact(state.bank.deposits)); write('bank-loans', compact(b.loans));
     write('bank-margin', pct(b.margin)); write('bank-debt', eur(state.entities.bank.debt)); write('bank-free', compact(b.free));
     write('bank-growth', growthHint(b, 'Konten'));
+    write('board-pending', `${state.board.applications.length} Anträge · ${state.bank.loans.filter(l => l.distressed).length} Krisenfälle`);
     if (!interacting && $('[data-company-warning]')) $('[data-company-warning]').hidden = !(b.capitalRatio < .14 || b.liquidity < 1);
   }
   if (view === 'insurance') {
@@ -329,7 +338,7 @@ function reportSheet(owner = 'holding') {
   openSheet(`${NAMES[owner]} · Abschluss`, `<p class="sheet-note">${state.lastReport ? `Letzter abgeschlossener Monat: ${state.lastReport.month}` : 'Laufender Monat · Steuern werden zum Monatsende gebucht.'}</p><div class="panel">${row('Erträge', eur(r.income))}${row('Realisierte Kursgewinne', signed(r.investment))}${row('Zinsaufwand', '−' + eur(r.interest))}${row('Betrieb & Gebühren', '−' + eur(r.costs))}${row('Schäden & Ausfälle', '−' + eur(r.losses))}${row('Steuern', '−' + eur(r.tax))}${row('Ergebnis', signed(profit), tone(profit))}</div><p class="sheet-note">Marktwertänderungen offener Anlagen verändern das Eigenkapital, aber nicht das Betriebsergebnis. Kreditrückzahlungen, Einlagen und Reservenauszahlungen sind keine Erträge oder neuen Kosten.</p>`);
 }
 function settingsSheet() {
-  openSheet('Dein Spiel', `<div class="settings-status"><span class="status-dot ${offlineReady ? '' : 'paused'}"></span><span id="offline-status">${offlineReady ? 'Offline bereit' : 'Offline-Cache wird vorbereitet …'}</span></div><div class="panel">${button('Nach Updates suchen', 'update', 'settings-row', 'id="update-button"')}${button(`Speicherstände <span>3 Plätze ${icon('chevron')}</span>`, 'slots', 'settings-row')}${button(`Spieltempo <span>${state.speed}× ${icon('chevron')}</span>`, 'time', 'settings-row')}${button(`Anleitung <span>${icon('chevron')}</span>`, 'guide', 'settings-row')}${button(`Simulation & Formeln <span>${icon('chevron')}</span>`, 'model', 'settings-row')}${button(`Spielstand exportieren <span>${icon('download')}</span>`, 'export', 'settings-row')}<label class="settings-row file-label">Spielstand importieren <input id="import-file" type="file" accept=".json,application/json">${icon('plus')}</label>${button(`Neues Spiel <span>${icon('chevron')}</span>`, 'reset', 'settings-row danger')}</div><p class="sheet-note">Updates werden mit Internet beim Start automatisch gesucht. Neue Versionen installierst du per Knopfdruck; dein Spielstand bleibt erhalten.</p><p class="sheet-note">Alles bleibt auf diesem Gerät. Regelmäßig ein Backup exportieren: Das Löschen von Website-Daten entfernt auch den Spielstand.</p><p class="version">KAPITAL · v1.3 · klein anfangen, groß denken.</p>`);
+  openSheet('Dein Spiel', `<div class="settings-status"><span class="status-dot ${offlineReady ? '' : 'paused'}"></span><span id="offline-status">${offlineReady ? 'Offline bereit' : 'Offline-Cache wird vorbereitet …'}</span></div><div class="panel">${button('Nach Updates suchen', 'update', 'settings-row', 'id="update-button"')}${button(`Speicherstände <span>3 Plätze ${icon('chevron')}</span>`, 'slots', 'settings-row')}${button(`Spieltempo <span>${state.speed}× ${icon('chevron')}</span>`, 'time', 'settings-row')}${button(`Anleitung <span>${icon('chevron')}</span>`, 'guide', 'settings-row')}${button(`Simulation & Formeln <span>${icon('chevron')}</span>`, 'model', 'settings-row')}${button(`Spielstand exportieren <span>${icon('download')}</span>`, 'export', 'settings-row')}<label class="settings-row file-label">Spielstand importieren <input id="import-file" type="file" accept=".json,application/json">${icon('plus')}</label>${button(`Neues Spiel <span>${icon('chevron')}</span>`, 'reset', 'settings-row danger')}</div><p class="sheet-note">Updates werden mit Internet beim Start automatisch gesucht. Neue Versionen installierst du per Knopfdruck; dein Spielstand bleibt erhalten.</p><p class="sheet-note">Alles bleibt auf diesem Gerät. Regelmäßig ein Backup exportieren: Das Löschen von Website-Daten entfernt auch den Spielstand.</p><p class="version">KAPITAL · v1.4 · dein Leben, deine Entscheidungen.</p>`);
   refreshUpdateControls();
 }
 function refreshUpdateControls() {
@@ -453,13 +462,105 @@ const HELP = {
   economy: ['Die Wirtschaft', '<p>Leitzins, Inflation und Wachstum folgen einem gemeinsamen Konjunkturzyklus mit zufälligen Schocks.</p><p>Hohe Zinsen erhöhen neue Kreditzinsen und Kassenverzinsung, verteuern Einlagen und senken bestehende Anleihekurse. Rezessionen treiben Kreditausfälle und Immobilienleerstand. Inflation erhöht Schadenkosten und Instandhaltung.</p><p>In Kreditkrisen verschlechtern sich Ratings und Rückversicherungspreise. Die besten Entscheidungen ändern sich mit dem Umfeld.</p>'],
   'bank-help': ['So arbeitet deine Bank', '<p>Einlagen finanzieren Kredite. Die Bank verdient Kreditzinsen, Kontogebühren, Abschlussgebühren und Zinsen auf ihre Kasse.</p><p>Deine Einstellungen gelten für neue Kredite. Alte Kredite behalten Zins und Risiko bis zur Tilgung. Höhere Aufschläge bremsen Nachfrage; riskantere Kunden zahlen mehr, fallen häufiger aus und binden mehr Kapital.</p><p>Kapitalquote = Eigenkapital / risikogewichtete Aktiva. Unter 14,5 % entsteht kein weiteres Kreditvolumen. Ausschüttungen halten 14 % und einen Kassenpuffer ein. Liquidität = Kasse plus 85 % der Anleihewerte / (20 % der Einlagen + 10 % der Notfallschulden).</p><p>Bei Liquiditätsmangel wird ein teurer Notfallkredit gezogen. Ausfälle reduzieren Kreditbestand und Eigenkapital; ein Teil wird verwertet. Bei Zahlungsunfähigkeit oder negativem Eigenkapital wird die Bank abgewickelt.</p>'],
   'insurance-help': ['So arbeitet deine Versicherung', '<p>Kfz-, Wohn- und Gewerbeverträge liefern laufend anteilige Prämien. Schäden treten zufällig ein: Häufigkeit folgt einer Poisson-Verteilung, Schadenhöhe einer Lognormalverteilung. Seltene Unwetter treffen viele Verträge gleichzeitig.</p><p>Ein Schaden senkt sofort das Ergebnis und erhöht die Reserven. Seine spätere Auszahlung reduziert Kasse und Reserven zugleich. Rückversicherung übernimmt den eingestellten Anteil neuer Schäden und kostet eine Prämie mit Risikoaufschlag.</p><p>Combined Ratio = erwartete Nettoschäden + Rückversicherung + Betriebskosten, geteilt durch Prämien. Unter 100 % ist das Versicherungsgeschäft vor Kapitalanlage profitabel.</p><p>Neue Verträge entstehen automatisch. Marketing wirbt zusätzliche Kunden; höhere Prämien senken die Abschlussquote. Mehr Budget hat abnehmenden Zusatznutzen. Das Neugeschäft folgt deiner Zielgruppe. Unter dem Marketingregler steht die aktuelle Monatsprognose inklusive Werbeanteil. Das ganze Budget wird als laufende Ausgabe gebucht.</p><p>Solvenz = Eigenkapital / risikobasiertem Kapitalbedarf (SCR). Reserven, Katastrophen und riskante Anlagen binden Kapital. Unter 125 % stoppt Neugeschäft; Ausschüttungen halten 150 % ein. Bestehende Verträge laufen weiter. Das Modell bündelt laufende Jahresverträge und rechnet Prämien zeitanteilig ab.</p>'],
-  guide: ['Dein erster Schritt', '<ol><li><b>Klein anfangen.</b> Du startest mit 25.000 € und 2.400 € monatlichem Jobeinkommen. Gründe zuerst die Holding für 500 €, zahle Privatkapital ein und eröffne eine Bank (20.000 €) oder Versicherung (10.000 €).</li><li><b>Bank steuern.</b> Zinsen und Risiko bestimmen Marge, Nachfrage und Kapitalbedarf.</li><li><b>Versicherung ausbalancieren.</b> Prämien, Wachstum und Rückversicherung gegeneinander abwägen.</li><li><b>Kapital verteilen.</b> Gewinne ausschütten, Unternehmen stärken oder über den Markt investieren.</li><li><b>Zeit arbeiten lassen.</b> Fortschritt läuft beim nächsten Öffnen weiter.</li></ol><p>Fürs iPhone: Die GitHub-Seite einmal in Safari öffnen → Teilen → Zum Home-Bildschirm. Die installierte App einmal online öffnen und in Einstellungen auf „Offline bereit“ achten. Danach funktioniert sie ohne Verbindung. Eine heruntergeladene HTML-Datei allein reicht nicht.</p><p>Die Kassen bewegen sich in Spielstunden, standardmäßig alle 5 echten Sekunden. Monatsabschlüsse erscheinen nach einer echten Stunde. Das Tempo lässt sich ändern.</p>'],
+  guide: ['Dein erster Schritt', '<ol><li><b>Klein anfangen.</b> Du startest mit 25.000 € und 2.400 € monatlichem Jobeinkommen. Gründe zuerst die Holding für 500 €, zahle Privatkapital ein und eröffne eine Bank (20.000 €) oder Versicherung (10.000 €).</li><li><b>Bank steuern.</b> Zinsen und Risiko bestimmen Marge, Nachfrage und Kapitalbedarf.</li><li><b>Versicherung ausbalancieren.</b> Prämien, Wachstum und Rückversicherung gegeneinander abwägen.</li><li><b>Kapital verteilen.</b> Gewinne ausschütten, Unternehmen stärken oder über den Markt investieren.</li><li><b>Dein Leben planen.</b> Auf der Privatkarte legst du Job, Lebensstandard, Holdinggehalt und persönliche Ziele fest.</li><li><b>Deine Bank führen.</b> Im Kreditausschuss prüfst du Firmenkunden und wählst Konditionen. In der Produktwerkstatt gestaltest du das künftige Standardgeschäft.</li><li><b>Verantwortung verteilen.</b> Stelle in der Holding Vorstände ein, setze Delegationsgrenzen und finanziere Wachstum mit passenden Laufzeiten. Gehälter, Zins und Tilgung brauchen echte Liquidität.</li><li><b>Zeit arbeiten lassen.</b> Fortschritt läuft beim nächsten Öffnen weiter. Offene Kreditanträge und Krisenentscheidungen warten auf dich.</li></ol><p>Fürs iPhone: Die GitHub-Seite einmal in Safari öffnen → Teilen → Zum Home-Bildschirm. Die installierte App einmal online öffnen und in Einstellungen auf „Offline bereit“ achten. Danach funktioniert sie ohne Verbindung. Eine heruntergeladene HTML-Datei allein reicht nicht.</p><p>Die Kassen bewegen sich in Spielstunden, standardmäßig alle 5 echten Sekunden. Monatsabschlüsse erscheinen nach einer echten Stunde. Das Tempo lässt sich ändern.</p>'],
   model: ['Unter der Oberfläche', '<p>Alle Unternehmen bilanzieren getrennt. Es gibt keine automatische Rettung durch die Holding. Gesteuert wird in festen Spielstunden; Zufallsereignisse fallen täglich an. Offline wird dieselbe Simulation mit gespeichertem Zufallszustand nachgeholt.</p><p><b>Anleihen:</b> Kurs = Barwert der Monatskupons + Barwert der Tilgung. Drei fiktive Agenturen bewerten die Bonität. Jährliche Ausfallrisiken reichen von 0,04 % bei AAA bis 20 % bei CCC. Ein Emittentenausfall trifft alle gehaltenen Positionen desselben Emittenten. Der Markt bildet danach neue Emissionen ab.</p><p><b>Immobilien:</b> Miete × (1 − Leerstand) − Instandhaltung. Marktpreise reagieren auf Zinsen, Inflation, Wachstum und Schocks.</p><p><b>Projekte:</b> Erst bauen, dann Erträge; fallender Restwert, Bauverzögerungen und konjunkturabhängige Auszahlungen. Hohe Ausschüttung ist nicht gleich hohe Gesamtrendite.</p><p><b>Spielsteuern:</b> Unternehmen 24 %, privat 25 % auf positive Monatsergebnisse mit Verlustvortrag. Konzerninterne Dividenden kosten 2 %, Holding an privat 25 %. Privatverbrauch 1.500 €/Monat, Jobeinkommen 2.400 €/Monat. Nach diesen Kosten und Spielsteuer sparst du anfangs 675 €/Monat. Holdingkosten wachsen mit den Unternehmen von 25 auf maximal 600 €/Monat. Eine leere Holding kostet laufend nichts. Diese vereinfachten, fiktiven Regeln sind keine Abbildung des Steuerrechts.</p><p>Kein Börsenhandel, keine Echtmarktdaten, keine externen Dienste. Eine Wirtschaftssimulation mit bewusst vereinfachter Regulierung.</p>'],
 };
-function privateSheet() {
-  openSheet('Dein Privatvermögen', `<div class="balance-value">${eur(equity(state, 'private'))}</div><div class="panel">${row('Kasse', eur(state.entities.private.cash))}${row('Lebenshaltung / Monat', '1.500 €')}${row('Job / Monat', eur(state.jobIncome))}${state.salary ? row('Gehalt von Holding / Monat', eur(state.salary)) : ''}${row('Einkommensteuer im Spiel', '25 %')}</div><div class="quick-actions">${button(state.entities.holding.founded ? 'In Holding einzahlen' : 'Holding gründen', state.entities.holding.founded ? 'transfer' : 'nav', 'soft-button', 'data-from="private" data-to="holding" data-view="holding"')}${button('Investieren', 'go-market', 'soft-button', 'data-owner="private"')}</div>${portfolio('private')}${button('Monatsabschluss', 'report', 'soft-button full', 'data-owner="private"')}`);
+function careerCard() {
+  const life = careerStats(state);
+  return `<button class="strategy-card" data-action="private"><span class="eyebrow">Dein Weg · ${live('life-progress', `${Math.round(life.progress * 100)} %`)}</span><strong>${live('life-target', LIFE_GOALS[state.career.goal])}</strong><span>${live('life-summary', `${numbers[1].format(life.runway)} Monate Reserve · ${eur(life.independentIncome)} eigenes Einkommen/Mon.`)}</span></button>`;
 }
-function errorText(error) { const field = $('#sheet .form-error'); if (field) field.textContent = error.message; else toast(error.message); }
+const options = (entries, value) => entries.map(([id, text]) => `<option value="${esc(id)}" ${String(value) === String(id) ? 'selected' : ''}>${esc(text)}</option>`).join('');
+const formError = '<p class="form-error" role="alert"></p>';
+function privateSheet() {
+  const life = careerStats(state);
+  const milestoneLabels = { founder: 'Holding gegründet', banker: 'Bank gegründet', team: 'Führungsteam aufgebaut', runway: 'Sechs Monate Sicherheit', independent: 'Job aufgegeben', home: 'Eigenes Zuhause', freedom: 'Finanziell unabhängig' };
+  openSheet('Dein Leben', `<div class="balance-value">${eur(equity(state, 'private'))}</div><p class="sheet-note">Dein Kapital soll dir Freiheit ermöglichen. Ausschüttungen und tatsächlich gezahltes Holdinggehalt verbinden den Konzernerfolg mit deinem Privatleben.</p>
+    <div class="panel">${row('Private Kasse', eur(state.entities.private.cash))}${row('Lebenshaltung / Monat', eur(life.costs))}${row('Reserve ohne Einkommen', `${numbers[1].format(life.runway)} Monate`)}${row('Eigenes Einkommen / Monat', eur(life.independentIncome))}${row('Aktuelles Jobeinkommen / Monat', eur(state.jobIncome))}</div>
+    <p class="sheet-note">Eigenes Einkommen: Durchschnitt der letzten ${state.career.incomeHistory.length || 0} abgeschlossenen Monate aus Anlagen, Holdinggehalt und Netto-Ausschüttungen nach gebuchter Einkommensteuer. Job und Anlagenverkäufe zählen nicht. Das ist ein Rückblick, keine Einkommensgarantie.</p>
+    ${section('Dein nächstes Ziel')}<form id="life-form" class="strategy-form">
+      <label for="life-goal">Persönliches Ziel<select id="life-goal">${options(Object.entries(LIFE_GOALS), state.career.goal)}</select></label>
+      <label for="life-job">Dein Job<select id="life-job">${options([['full', 'Vollzeit · 2.400 €/Monat'], ['part', 'Teilzeit · 1.200 €/Monat'], ['independent', 'Job aufgeben · 0 €/Monat']], state.career.job)}</select></label>
+      <label for="life-style">Lebensstandard<select id="life-style">${options(LIFESTYLES.map((l, i) => [i, `${l.name} · ${eur(l.cost)}/Monat`]), state.career.lifestyle)}</select></label>
+      ${state.entities.holding.founded ? `<label for="life-salary">Dein Holdinggehalt / Monat (€)<input id="life-salary" type="number" inputmode="numeric" min="0" max="10000" step="1" value="${state.salary}" required></label>` : ''}
+      <p class="sheet-note">Ein Jobwechsel ist jederzeit möglich. Die Holding zahlt dein Gehalt nur aus vorhandener Kasse. Ein Zuhause kostet zusätzlich 250 €/Monat. Finanzielle Unabhängigkeit: sechs Monate in Folge gedeckte Lebenshaltung, sechs Monate Reserve und kein Job.</p>${formError}<button class="primary-button" type="submit">Lebensplanung übernehmen ${icon('arrow')}</button>
+    </form>
+    ${section('Dein Zuhause')}<div class="strategy-detail"><h3>${life.ownsHome ? 'Du bist angekommen.' : 'Ein Ort, der dir gehört.'}</h3><p>${life.ownsHome ? 'Dein Zuhause zählt zum Privatvermögen. Es bringt keine Mieteinnahmen und kann über dein Portfolio wieder verkauft werden.' : `${eur(life.homePrice)} Kaufpreis plus 2,5 % Kaufkosten. Du bindest Privatkapital und verpflichtest dich zu 250 € zusätzlichen laufenden Kosten pro Monat.`}</p>${!life.ownsHome ? button(`Zuhause kaufen · ${eur(life.homePrice * 1.025)}`, 'buy-home', 'soft-button full', state.entities.private.cash < life.homePrice * 1.025 ? 'disabled' : '') : ''}</div>
+    ${section('Deine Geschichte')}<div class="milestone-list">${Object.entries(milestoneLabels).map(([id, text]) => `<span class="${state.career.milestones.includes(id) ? 'completed' : ''}">${state.career.milestones.includes(id) ? '✓' : '○'} ${text}</span>`).join('')}</div>
+    <div class="quick-actions">${button(state.entities.holding.founded ? 'In Holding einzahlen' : 'Holding gründen', state.entities.holding.founded ? 'transfer' : 'nav', 'soft-button', 'data-from="private" data-to="holding" data-view="holding"')}${button('Privat investieren', 'go-market', 'soft-button', 'data-owner="private"')}</div>${portfolio('private')}`);
+}
+function teamSheet() {
+  const policy = state.management.policy;
+  openSheet('Dein Führungsteam', `<p class="sheet-note">Je ein Vorstand pro Fachgebiet. Gehälter zahlt die Holding; zur Einstellung müssen drei Monatsgehälter bereitliegen. Erfahrung wächst monatlich und verbessert die Fachkenntnis.</p>
+    <div class="panel">${row('Teamgehälter / Monat', eur(payroll(state)))}${row('Holdingkasse', eur(state.entities.holding.cash))}${row('Offene Gehälter', eur(state.management.arrears), state.management.arrears > 1 ? 'negative' : '')}</div>
+    ${Object.entries(ROLES).map(([role, label]) => `${section(label)}<div class="strategy-list">${EXECUTIVES.filter(e => e.role === role).map(person => {
+      const hire = state.management.team.find(h => h.id === person.id);
+      return `<article class="strategy-detail"><div class="strategy-heading"><h3>${person.name}</h3><b>${eur(person.salary)}/Mon.</b></div><p>${person.description}</p><small>${hire ? `${num(hire.experience)} Monate Erfahrung · ${pct(executive(state, role).effectiveness, 0)} Fachkenntnis` : `${pct(person.skill, 0)} Fachkenntnis · ${eur(person.salary * 3)} Kasse zur Einstellung`}</small>${button(hire ? 'Zusammenarbeit beenden' : executive(state, role) ? 'Vorstand wechseln' : 'Einstellen', hire ? 'dismiss-executive' : 'hire-executive', 'soft-button full', `data-id="${person.id}" ${!hire && (!state.entities.holding.founded || state.entities.holding.cash < person.salary * 3 || state.management.arrears > .01) ? 'disabled' : ''}`)}</article>`;
+    }).join('')}</div>`).join('')}
+    ${section('Deine Leitlinien')}<form id="delegation-form" class="strategy-form">
+      <label class="check-label"><input id="delegate-credit" type="checkbox" ${policy.autoCredit ? 'checked' : ''} ${!executive(state, 'credit') ? 'disabled' : ''}> Passende Großkredite automatisch bewilligen</label>
+      <label for="delegate-amount">Maximaler Einzelkredit (€)<input id="delegate-amount" type="number" min="0" max="10000000" step="500" value="${policy.maxLoan}" required></label>
+      <label for="delegate-pd">Obere Grenze der geschätzten Ausfallwahrscheinlichkeit (% p. a.)<input id="delegate-pd" type="number" min="0.5" max="20" step="0.1" value="${+(policy.maxPd * 100).toFixed(2)}" required></label>
+      <label for="delegate-capital">Kapitalquote nach Bewilligung mindestens (%)<input id="delegate-capital" type="number" min="14.5" max="50" step="0.5" value="${+(policy.minCapital * 100).toFixed(2)}" required></label>
+      <label for="delegate-liquidity">Liquidität nach Bewilligung mindestens (%)<input id="delegate-liquidity" type="number" min="100" max="300" step="5" value="${Math.round(policy.minLiquidity * 100)}" required></label>
+      <label class="check-label"><input id="delegate-dividend" type="checkbox" ${policy.autoDividend ? 'checked' : ''} ${!executive(state, 'treasury') ? 'disabled' : ''}> Finanzvorstand sammelt bis zu 50 % des Bank-Monatsgewinns in der Holding ein</label>
+      <p class="sheet-note">Die Vorstände arbeiten monatlich, auch offline. Jeder Kredit muss alle Grenzen und die Bankpuffer einhalten. Andere Anträge und Krisenfälle bleiben für dich liegen. Drei offene Monatsgehälter führen zum Rücktritt; die Gehaltsschuld bleibt bestehen.</p>${formError}<button class="primary-button" type="submit">Leitlinien speichern ${icon('arrow')}</button></form>`);
+}
+function boardSheet() {
+  const crises = state.bank.loans.filter(l => l.distressed), named = state.bank.loans.filter(l => l.borrowerId && !l.distressed);
+  openSheet('Dein Kreditausschuss', `<p class="sheet-note">Jeden Monat kommt eine neue Anfrage, bis drei offen sind. Anträge verfallen nicht. Standardkredite laufen weiter automatisch; große Firmenkredite verantwortest du selbst oder dein Kreditvorstand.</p>
+    ${crises.length ? `${section('Entscheidungen in der Krise')}<div class="panel">${crises.map(l => button(`<span>${esc(BORROWERS.find(b => b.id === l.borrowerId).name)}<small>${eur(l.amount)} gebunden · Zahlungen ausgesetzt</small></span>${icon('chevron')}`, 'credit-crisis', 'decision-row danger', `data-id="${l.caseId}"`)).join('')}</div>` : ''}
+    ${section('Offene Anträge')}<div class="panel">${state.board.applications.length ? state.board.applications.map(a => button(`<span>${esc(BORROWERS.find(b => b.id === a.borrowerId).name)}<small>${eur(a.amount)} · ${a.term} Monate · ${pct(a.rate)} p. a.</small></span>${icon('chevron')}`, 'credit-case', 'decision-row', `data-id="${a.id}"`)).join('') : '<div class="empty small">Alle Anträge sind bearbeitet. Neue Anfragen kommen zum Monatsende.</div>'}</div>
+    <div class="quick-actions">${button('Produktwerkstatt', 'product', 'soft-button')}${button('Führungsteam', 'team', 'soft-button')}</div>
+    ${section('Deine Firmenkunden')}<div class="panel">${BORROWERS.map(b => {
+      const loan = named.find(l => l.borrowerId === b.id), relation = state.board.relationships[b.id];
+      return row(b.name, `${relation > 0 ? '+' : ''}${relation} Vertrauen${loan ? ` · ${eur(loan.amount)} offen` : ''}`);
+    }).join('')}</div><p class="sheet-note">Bewilligungen und erfolgreiche Rückzahlungen stärken Beziehungen. Absagen und gescheiterte Rettungen schwächen sie. Vertrauen wirkt auf Folgeanfragen und akzeptierte Konditionen.</p>
+    ${section('Deine Rivalen')}<div class="panel">${state.board.rivals.map(r => row(RIVALS[r.id], `${pct(r.rate)} Basiszins · ${num(r.won)} gewonnene Anfragen`)).join('')}</div>
+    ${state.board.decisions.length ? `${section('Letzte Entscheidungen')}<div class="strategy-list">${state.board.decisions.slice(0, 5).map(d => `<article class="strategy-detail"><h3>${esc(BORROWERS.find(b => b.id === d.borrowerId).name)}</h3><p>${esc(d.text)}</p><small>${dateLabel(d.hour)}</small></article>`).join('')}</div>` : ''}`);
+}
+function creditCaseSheet(id) {
+  const a = state.board.applications.find(x => x.id === id); if (!a) return boardSheet();
+  const borrower = BORROWERS.find(b => b.id === a.borrowerId), assessment = applicationAssessment(state, id), standard = applicationPreview(state, id);
+  const contribution = a.amount * (a.rate - state.bank.policy.depositRate - assessment.estimate * (1 - Math.min(.85, .2 + a.collateral * .7))) / 12;
+  openSheet(borrower.name, `<span class="eyebrow">Kreditakte · ${borrower.sector}</span><p class="sheet-note">${esc(borrower.owner)}: ${esc(borrower.purpose)}.</p>
+    <div class="panel">${row('Angefragtes Kapital', eur(a.amount))}${row('Laufzeit', `${a.term} Monate`)}${row('Kundenzins p. a.', pct(a.rate))}${row('Besicherung', pct(a.collateral, 0))}${row('Ausfallrisiko geschätzt p. a.', `${pct(assessment.low)} bis ${pct(assessment.high)}`)}${row('Beitrag / Monat vor Betrieb & Steuer', signed(contribution))}${row('Konkurrenzangebot', `${RIVALS[a.rivalId]} · ${pct(a.rivalRate)}`)}</div>
+    ${section('Einschätzungen')}<div class="strategy-list"><article class="strategy-detail"><h3>${assessment.creditOfficer ? `${assessment.creditOfficer.name} · Kreditvorstand` : 'Deine erste Einschätzung'}</h3><p>${contribution > a.amount * .001 ? 'Der laufende Beitrag ist attraktiv. Nachfrage und Konditionen sprechen für ein Geschäft.' : 'Der erwartete Beitrag ist knapp. Bessere Sicherheiten könnten wichtiger sein als zusätzlicher Umsatz.'}</p></article><article class="strategy-detail"><h3>${assessment.risk ? `${assessment.risk.name} · Risikovorstand` : 'Vorläufige Risikoprüfung'}</h3><p>${standard.blocked || (standard.capitalRatio < .18 ? 'Die Kapitalreserve wird knapp. Halte Mittel für bestehende Verpflichtungen zurück.' : assessment.high > .06 ? 'Die Unsicherheit ist hoch. Eine vertiefte Prüfung oder zusätzliche Sicherheiten sind sinnvoll.' : 'Die Bankpuffer sind ausreichend. Ein einzelner Ausfall bleibt trotzdem möglich.')}</p></article></div>
+    <p class="sheet-note">Die Risikospanne ist eine Schätzung. Erfahrene Vorstände und eine vertiefte Prüfung machen sie genauer. Der Monatsbeitrag enthält Zinskosten und geschätzte Ausfälle, keine Betriebskosten oder Steuern.</p>
+    ${!a.reviewed ? button(`Vertieft prüfen · ${eur(assessment.reviewCost)}`, 'review-credit', 'soft-button full', `data-id="${id}" ${available(state, 'bank') < assessment.reviewCost ? 'disabled' : ''}`) : '<p class="sheet-note positive">Vertiefte Prüfung abgeschlossen.</p>'}
+    ${section('Deine Entscheidung')}<div class="strategy-list">${[['standard', 'Wie angefragt bewilligen'], ['secured', 'Mehr Sicherheiten, günstigerer Zins'], ['premium', 'Höheren Zins verlangen']].map(([mode, title]) => {
+      const p = applicationPreview(state, id, mode);
+      return `<article class="strategy-detail"><h3>${title}</h3><p>${pct(p.rate)} Zins · ${pct(p.collateral, 0)} Besicherung<br>Danach: ${pct(p.capitalRatio)} Kapitalquote · ${pct(p.liquidity, 0)} Liquidität</p>${p.blocked ? `<p class="negative">${p.blocked}</p>` : ''}${button(mode === 'premium' ? 'Gegenangebot abgeben' : 'Kredit bewilligen', 'decide-credit', 'soft-button full', `data-id="${id}" data-mode="${mode}" ${p.blocked ? 'disabled' : ''}`)}</article>`;
+    }).join('')}</div><p class="sheet-note">Ein höherer Zins kann den Kunden zur Konkurrenz treiben. Zusätzliche Sicherheiten senken Risiko und Kapitalbindung, kosten dich aber Zinsmarge.</p>${button('Antrag ablehnen', 'decide-credit', 'soft-button full danger', `data-id="${id}" data-mode="reject"`)}${button('Zurück zum Ausschuss', 'board', 'text-button full')}`);
+}
+function creditCrisisSheet(id) {
+  const loan = state.bank.loans.find(l => l.caseId === id && l.distressed); if (!loan) return boardSheet();
+  const borrower = BORROWERS.find(b => b.id === loan.borrowerId);
+  openSheet(`${borrower.name} · Krise`, `<p class="sheet-note">Der Kunde kann vorerst nicht zahlen. ${eur(loan.amount)} bleiben gebunden; Zins und Tilgung sind bis zu deiner Entscheidung ausgesetzt. Du kannst diesen Fall bei deiner Rückkehr entscheiden.</p>
+    <div class="strategy-list">${[['restructure', 'Umschulden', `15 % Forderungsverzicht (${eur(loan.amount * .15)}), 20 % weniger Zins und zwölf zusätzliche Monate. Das künftige Ausfallrisiko sinkt um 20 %.`], ['rescue', 'Zusätzliches Kapital', `Weitere ${eur(loan.amount * .2)} auszahlen und zwölf Monate verlängern. Das künftige Ausfallrisiko sinkt um 40 %, dein eingesetztes Kapital steigt.`], ['liquidate', 'Sicherheiten verwerten', `${eur(loan.amount * Math.min(.85, .2 + loan.collateral * .7))} sofort zurückholen und den Rest als Verlust abschreiben. Die Geschäftsbeziehung leidet.`]].map(([choice, title, text]) => `<article class="strategy-detail"><h3>${title}</h3><p>${text}</p>${button('Diese Lösung wählen', 'resolve-crisis', 'soft-button full', `data-id="${id}" data-choice="${choice}"`)}</article>`).join('')}</div><p class="sheet-note">Eine Rettung ist einmal möglich. Gerät der Kredit erneut in Ausfall, werden die Sicherheiten automatisch verwertet.</p>${button('Zurück zum Ausschuss', 'board', 'text-button full')}`);
+}
+function productSheet() {
+  const p = state.board.product || { name: 'Mein Firmenkredit', segment: 'mixed', term: 60, collateral: .4 };
+  openSheet('Produktwerkstatt', `<p class="sheet-note">Entwirf das Standardprodukt deiner Bank. Zinsaufschlag und Risiko aus der Banksteuerung gelten weiter. Das neue Produkt gilt für künftiges Standardgeschäft; bestehende Kreditjahrgänge behalten ihre Konditionen.</p>
+    <form id="product-form" class="strategy-form"><label for="product-name">Produktname<input id="product-name" maxlength="40" value="${esc(p.name)}" required></label>
+    <label for="product-segment">Zielgruppe<select id="product-segment">${options([['mixed', 'Gemischte Kunden'], ['business', 'Gewerbe · mehr Nachfrage und Risiko'], ['property', 'Immobilien · geringeres Risiko']], p.segment)}</select></label>
+    <label for="product-term">Laufzeit<select id="product-term">${options([[36, '3 Jahre · Kapital früher zurück'], [60, '5 Jahre · ausgewogen'], [120, '10 Jahre · lange Zinsbindung']], p.term)}</select></label>
+    <label for="product-collateral">Geforderte Sicherheiten<select id="product-collateral">${options([[0, 'Keine · höhere Nachfrage'], [.4, '40 % · ausgewogen'], [.7, '70 % · weniger Risiko und Nachfrage']], p.collateral)}</select></label>
+    ${formError}<button class="primary-button" type="submit">Produkt einführen ${icon('arrow')}</button></form>`);
+}
+function fundingSheet() {
+  const f = fundingStats(state), treasurer = executive(state, 'treasury');
+  openSheet('Wachstum finanzieren', `<p class="sheet-note">Die Holding kann sich bis zu 60 % des Eigenkapitals von Holding, Bank und Versicherung leihen. Privatvermögen bleibt außen vor. Kreditgeld ist eine Verbindlichkeit und erhöht dein Vermögen nicht.</p>
+    <div class="panel">${row('Zusätzliche Kreditlinie', eur(f.limit))}${row('Monatlicher Schuldendienst aktuell', eur(f.monthly))}${row('Gebundener Drei-Monats-Puffer', eur(f.reserve))}${row('Frei verfügbare Holdingkasse', eur(available(state, 'holding')))}</div>
+    ${f.covenant || f.overdue ? '<p class="warning">Raten offen oder Verschuldung über 90 % des Konzern-Eigenkapitals. Neue Kredite, Anlagenkäufe und Kapitalabflüsse sind gesperrt. Kapital einzahlen oder Kredite zurückzahlen.</p>' : ''}
+    <form id="funding-form" class="strategy-form"><label for="funding-amount">Kreditbetrag (€)<input id="funding-amount" type="number" inputmode="numeric" min="5000" max="${Math.max(5000, Math.floor(f.limit / 1000) * 1000)}" step="1000" value="${Math.max(5000, Math.min(25000, Math.floor(f.limit / 1000) * 1000))}" required></label>
+    <label for="funding-kind">Finanzierung<select id="funding-kind">${options([['fixed', `36 Monate fest · ${pct(state.macro.rate + .035 - (treasurer?.effectiveness || 0) * .01)}`], ['floating', `24 Monate variabel · derzeit ${pct(state.macro.rate + .025 - (treasurer?.effectiveness || 0) * .01)}`]], 'fixed')}</select></label>
+    <p class="sheet-note">1 % Abschlusskosten. Gleichmäßige Tilgung plus Zinsen auf die Restschuld. Beim variablen Kredit verändert sich der Zins mit dem Leitzins. Drei Monatsraten bleiben für Transfers und Anlagenkäufe gebunden. Offene Teamgehälter sind ebenfalls Holdingverbindlichkeiten.</p>${formError}<button class="primary-button" type="submit" ${!state.entities.holding.founded || f.limit < 5000 ? 'disabled' : ''}>Finanzierung aufnehmen ${icon('arrow')}</button></form>
+    ${section('Laufende Kredite')}<div class="strategy-list">${state.financing.notes.length ? state.financing.notes.map(n => `<article class="strategy-detail"><h3>${n.floating ? 'Variabler' : 'Fester'} Holdingkredit</h3><p>${eur(n.balance)} Restschuld · ${pct(n.floating ? state.macro.rate + n.spread : n.rate)} Zins · ${Math.ceil(n.remaining / 720)} Monate verbleibend${n.arrears > .01 ? `<br><span class="negative">${eur(n.arrears)} überfällig</span>` : ''}</p>${button('Vollständig zurückzahlen', 'repay-funding', 'soft-button full', `data-id="${n.id}" ${state.entities.holding.cash < n.balance ? 'disabled' : ''}`)}</article>`).join('') : '<p class="sheet-note">Du finanzierst deine Holding bisher vollständig mit Eigenkapital.</p>'}</div>`);
+}
+function commitStrategy(change, next) {
+  moveTime(); change(); save(); render(); next();
+}
+function errorText(error) { const field = $('#sheet .form-error'); if (field) { field.textContent = error.message; field.scrollIntoView({ block: 'nearest' }); } else toast(error.message); }
 
 document.addEventListener('click', event => {
   const el = event.target.closest('[data-action]'); if (!el || el.disabled) return;
@@ -483,6 +584,19 @@ document.addEventListener('click', event => {
     else if (action === 'sell') { moveTime(); const proceeds = sellAsset(state, owner, +id); save(); $('#sheet').close(); render(); toast(`Verkauft · ${eur(proceeds)}`); }
     else if (action === 'settings') settingsSheet();
     else if (action === 'private') privateSheet();
+    else if (action === 'team') teamSheet();
+    else if (action === 'funding') fundingSheet();
+    else if (action === 'board') boardSheet();
+    else if (action === 'product') productSheet();
+    else if (action === 'credit-case') creditCaseSheet(+id);
+    else if (action === 'credit-crisis') creditCrisisSheet(+id);
+    else if (action === 'hire-executive') commitStrategy(() => hireExecutive(state, id), teamSheet);
+    else if (action === 'dismiss-executive') commitStrategy(() => dismissExecutive(state, id), teamSheet);
+    else if (action === 'buy-home') commitStrategy(() => buyHome(state), privateSheet);
+    else if (action === 'review-credit') commitStrategy(() => reviewApplication(state, +id), () => creditCaseSheet(+id));
+    else if (action === 'decide-credit') commitStrategy(() => decideApplication(state, +id, el.dataset.mode), boardSheet);
+    else if (action === 'resolve-crisis') commitStrategy(() => resolveCreditCrisis(state, +id, el.dataset.choice), boardSheet);
+    else if (action === 'repay-funding') commitStrategy(() => repayFunding(state, +id), fundingSheet);
     else if (action === 'report') reportSheet(owner);
     else if (action === 'journal') openSheet('Journal', `<div class="panel">${state.log.map(logRow).join('')}</div>`);
     else if (action === 'offline') offlineSheet();
@@ -552,9 +666,30 @@ document.addEventListener('change', async event => {
   } catch (e) { toast(e.message); }
 });
 document.addEventListener('submit', event => {
-  if (!['buy-form', 'transfer-form'].includes(event.target.id)) return;
+  if (!['buy-form', 'transfer-form', 'life-form', 'delegation-form', 'product-form', 'funding-form'].includes(event.target.id)) return;
   event.preventDefault();
   try {
+    if (event.target.id === 'life-form') {
+      const salary = $('#life-salary') ? +$('#life-salary').value : 0;
+      if (!Number.isFinite(salary) || salary < 0 || salary > 10000) throw new Error('Holdinggehalt zwischen 0 und 10.000 € wählen.');
+      commitStrategy(() => {
+        setLife(state, 'goal', $('#life-goal').value); setLife(state, 'lifestyle', +$('#life-style').value);
+        if ($('#life-job').value !== state.career.job) setLife(state, 'job', $('#life-job').value);
+        if (state.entities.holding.founded) setLife(state, 'salary', salary);
+      }, privateSheet); toast('Lebensplanung übernommen.'); return;
+    }
+    if (event.target.id === 'delegation-form') {
+      commitStrategy(() => setDelegation(state, { autoCredit: $('#delegate-credit').checked, autoDividend: $('#delegate-dividend').checked, maxLoan: +$('#delegate-amount').value, maxPd: +$('#delegate-pd').value / 100, minCapital: +$('#delegate-capital').value / 100, minLiquidity: +$('#delegate-liquidity').value / 100 }), teamSheet);
+      toast('Deine Vorstände folgen den neuen Leitlinien.'); return;
+    }
+    if (event.target.id === 'product-form') {
+      commitStrategy(() => configureProduct(state, { name: $('#product-name').value, segment: $('#product-segment').value, term: +$('#product-term').value, collateral: +$('#product-collateral').value }), productSheet);
+      toast('Dein Kreditprodukt ist eingeführt.'); return;
+    }
+    if (event.target.id === 'funding-form') {
+      commitStrategy(() => drawFunding(state, +$('#funding-amount').value, $('#funding-kind').value), fundingSheet);
+      toast('Finanzierung aufgenommen. Zins und Tilgung laufen.'); return;
+    }
     moveTime();
     if (event.target.id === 'transfer-form') {
       const net = transfer(state, $('#transfer-from').value, $('#transfer-to').value, +$('#transfer-amount').value);

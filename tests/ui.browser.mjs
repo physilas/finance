@@ -111,6 +111,91 @@ try {
   }
   assert.deepEqual(errors, []);
   console.log('PASS: immediate bank margin preview and 15 mobile view layouts.');
+
+  // Exercise the actual player journey, not just isolated controls.
+  const strategyContext = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  strategyContext.setDefaultTimeout(15000);
+  const strategyPage = await strategyContext.newPage();
+  strategyPage.on('pageerror', error => errors.push(error.message));
+  const scenario = createGame(); scenario.entities.private.cash = 250000; scenario.paused = true;
+  foundCompany(scenario, 'holding'); transfer(scenario, 'private', 'holding', 100000); foundCompany(scenario, 'bank');
+  scenario.board.applications[0].maxRate = .3; scenario.board.applications[0].security = true;
+  await strategyPage.addInitScript(snapshot => {
+    if (!localStorage.getItem('kapital-save-v1')) {
+      snapshot.lastSeen = Date.now(); localStorage.setItem('kapital-save-v1', JSON.stringify(snapshot));
+    }
+  }, scenario);
+  await strategyPage.goto(`http://127.0.0.1:${server.address().port}/`);
+  const saved = () => strategyPage.evaluate(() => JSON.parse(localStorage.getItem('kapital-save-v1')));
+  const closeSheet = () => strategyPage.locator('dialog [data-action="close"]').click();
+  const layouts = async () => {
+    for (const width of [320, 390, 430]) {
+      await strategyPage.setViewportSize({ width, height: 844 });
+      assert.ok(await strategyPage.locator('dialog').evaluate(el => el.scrollWidth <= el.clientWidth), 'Sheet fits mobile width');
+    }
+  };
+  await strategyPage.locator('.strategy-card[data-action="private"]').click();
+  await strategyPage.locator('#life-goal').selectOption('home');
+  await strategyPage.locator('#life-job').selectOption('part');
+  await strategyPage.locator('#life-style').selectOption('1');
+  await strategyPage.locator('#life-salary').fill('2000');
+  await strategyPage.locator('#life-form button[type="submit"]').click();
+  assert.equal((await saved()).jobIncome, 1200); assert.equal((await saved()).salary, 2000);
+  await strategyPage.locator('[data-action="buy-home"]').click();
+  assert.equal((await saved()).entities.private.assets[0].offerId, 'home'); await layouts(); await closeSheet();
+
+  await strategyPage.locator('nav [data-view="holding"]').click();
+  await strategyPage.locator('main [data-action="team"]').click();
+  for (const id of ['lea', 'mara', 'nora']) await strategyPage.locator(`[data-action="hire-executive"][data-id="${id}"]`).click();
+  assert.equal((await saved()).management.team.length, 3);
+  await strategyPage.locator('#delegate-credit').check();
+  await strategyPage.locator('#delegate-dividend').check();
+  await strategyPage.locator('#delegate-amount').fill('5000');
+  await strategyPage.locator('#delegation-form button[type="submit"]').click();
+  assert.equal((await saved()).management.policy.autoCredit, true); await layouts(); await closeSheet();
+
+  await strategyPage.locator('nav [data-view="bank"]').click();
+  await strategyPage.locator('main [data-action="product"]').click();
+  await strategyPage.locator('#product-name').fill('Mittelstand Plus');
+  await strategyPage.locator('#product-segment').selectOption('business');
+  await strategyPage.locator('#product-term').selectOption('36');
+  await strategyPage.locator('#product-collateral').selectOption('0.4');
+  await strategyPage.locator('#product-form button[type="submit"]').click();
+  assert.equal((await saved()).board.product.name, 'Mittelstand Plus'); await layouts(); await closeSheet();
+  await strategyPage.locator('main [data-action="board"]').click(); await layouts();
+  await strategyPage.locator('[data-action="credit-case"]').first().click();
+  await strategyPage.locator('[data-action="review-credit"]').click();
+  assert.equal((await saved()).board.applications[0].reviewed, true); await layouts();
+  if (process.env.UI_SCREENSHOT) await strategyPage.screenshot({ path: process.env.UI_SCREENSHOT });
+  await strategyPage.locator('[data-action="decide-credit"][data-mode="secured"]').click();
+  assert.equal((await saved()).board.decisions[0].outcome, 'approved');
+  assert.equal((await saved()).bank.loans.filter(l => l.borrowerId).length, 1); await closeSheet();
+
+  await strategyPage.locator('nav [data-view="holding"]').click();
+  await strategyPage.locator('main [data-action="funding"]').click();
+  await strategyPage.locator('#funding-amount').fill('10000');
+  await strategyPage.locator('#funding-form button[type="submit"]').click();
+  assert.equal((await saved()).entities.holding.debt, 10000); await layouts();
+  await strategyPage.locator('[data-action="repay-funding"]').click();
+  assert.equal((await saved()).financing.notes.length, 0); await closeSheet();
+
+  await strategyPage.reload();
+  assert.equal((await saved()).board.product.name, 'Mittelstand Plus');
+  assert.equal((await saved()).management.team.length, 3);
+  // Import a deterministic rare-event fixture through the real backup flow.
+  const distressed = await saved(); distressed.bank.loans.find(l => l.borrowerId).distressed = true;
+  await strategyPage.locator('header [data-action="settings"]').click();
+  await strategyPage.locator('#import-file').setInputFiles({ name: 'krisenfall.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(distressed)) });
+  await strategyPage.locator('[data-action="confirm-import"]').click();
+  await strategyPage.locator('nav [data-view="bank"]').click();
+  await strategyPage.locator('main [data-action="board"]').click();
+  await strategyPage.locator('[data-action="credit-crisis"]').click(); await layouts();
+  await strategyPage.locator('[data-action="resolve-crisis"][data-choice="restructure"]').click();
+  assert.equal((await saved()).bank.loans.find(l => l.borrowerId).distressed, false);
+  assert.ok((await saved()).report.bank.losses > 0);
+  assert.deepEqual(errors, []);
+  await strategyContext.close();
+  console.log('PASS: personal planning, home ownership, team and delegation, product design, reviewed credit approval, funding/repayment, persistence and crisis resolution; 21 mobile sheet layouts.');
 } finally {
   if (browser) await browser.close();
   await new Promise(resolve => server.close(resolve));
