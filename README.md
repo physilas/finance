@@ -22,9 +22,9 @@ Du beginnst mit **25.000 € Privatvermögen und keinen Unternehmen**. Dein Job 
 3. Eine kleine Bank mit 20.000 € Eigenkapital oder Versicherung mit 10.000 € starten. Das Kapital wird übertragen und bleibt in deiner Gruppe.
 4. Gewinne reinvestieren, eine zweite Firma aufbauen und später größere Anlagen kaufen.
 
-Die Startbank hat 18 Konten, 90.000 € Einlagen und 70.000 € Kredite. Die Versicherung beginnt mit 21 Verträgen. Fixkosten und Marketingmöglichkeiten wachsen mit der Betriebsgröße. Die Gründungsgrenzen sind Spielregeln. Bestehende Spielstände der ersten Version werden erhalten; für den kleinen Einstieg **Einstellungen → Neues Spiel** wählen.
+Neue Banken und Versicherungen starten ohne Kunden und ohne Mitarbeiter. Die Bank erhält 20.000 €, die Versicherung 10.000 € Eigenkapital. Die ersten Anfragen liegen auf deinem Schreibtisch; alle Abschlüsse und Kampagnen startest du selbst, bis du Arbeit delegierst. Fixkosten und Marketingmöglichkeiten wachsen mit der Betriebsgröße. Die Gründungsgrenzen sind Spielregeln. Bestehende Spielstände der ersten Version werden erhalten; für den kleinen Einstieg **Einstellungen → Neues Spiel** wählen.
 
-Marketing kauft zusätzliche Reichweite und neue Kunden, statt nur einen winzigen Prozentsatz auf den vorhandenen Bestand aufzuschlagen. Der Nutzen nimmt je zusätzlichem Euro ab; die Kampagnenkapazität wächst mit der Unternehmensgröße. Preise, Zinsangebote, Konjunktur, Zielgruppe, Marktsättigung und Kapital beeinflussen die Abschlüsse. Das volle Budget bleibt eine laufende Ausgabe. Unter Startbedingungen liefert die kleine Versicherung mit 50 €/Monat ungefähr 0,6 und mit 100 €/Monat ungefähr 1 neuen Nettovertrag pro Monat. Unter dem Regler steht die aktuelle Monatsprognose einschließlich des Werbeanteils. Großes Marketingbudget kann weiterhin Verluste verursachen.
+Marketing wird als einzelner Auftrag mit Kanal, Zielgruppe, Laufzeit und Gesamtbudget geplant. Erst der Start belastet die Kasse einmalig. Über die Laufzeit entstehen Interessenten; Kundengewinnung und Vertragsabschluss bleiben separate Arbeitsschritte. Die Marketingregler sind Budgetentwürfe und geben allein kein Geld mehr aus. Bestandsverträge laufen mit ihren Konditionen weiter; Kundenanfragen und offene Aufgaben warten ohne Verfall auf eine Entscheidung.
 
 Regler wirken bereits beim Ziehen auf die Kennzahlen. Marketing ist in 1-€-Schritten, Prämien und Rückversicherung in 1-Prozentpunkt-Schritten einstellbar; Bankzinsen erlauben 0,01 Prozentpunkte. Simulationsschritte verändern das Datenmodell; die UI aktualisiert anschließend nur geänderte Texte und Werte. Regler, Fokus und Scrollcontainer bleiben bestehen. Während des Scrollens werden zusätzliche Ansichtsänderungen bis zum Ende der Geste gesammelt. Zahlenformatierer werden wiederverwendet; durchgehende JavaScript-Zahlenanimationen entfallen.
 
@@ -46,7 +46,7 @@ Ein gefährdeter Firmenkredit wartet im Ausschuss auf Umschuldung (15 % Forderun
 
 **Holding → Finanzierung:** Kredite ab 5.000 € in 1.000-€-Schritten, bis zu zwölf Verträge. Die zusätzliche Kreditlinie beträgt 60 % des Konzern-Eigenkapitals ohne Privatvermögen abzüglich bestehender Holdingschulden. Feste Kredite laufen 36 Monate zum anfänglichen Leitzins plus 3,5 Prozentpunkten, variable 24 Monate zum aktuellen Leitzins plus 2,5 Prozentpunkten; Finanzvorstände senken den Aufschlag. Abschlusskosten: 1 %. Zins und gleichmäßige Tilgung fließen laufend ab, drei Monatsraten bleiben für Kapitaltransfers und Anlagenkäufe gebunden. Offene Raten oder Schulden über 90 % des Konzern-Eigenkapitals sperren weitere Kredite und diese Kapitalabflüsse. Unbezahlte Zinsen werden der Schuld zugeschlagen; spätere Liquidität begleicht offene Raten automatisch. Vollständige vorzeitige Rückzahlung ist möglich. Kreditaufnahme und Tilgung sind keine Erträge oder Betriebskosten.
 
-Spielstände der Versionen 1 und 2 werden auf Version 3 migriert. Bestehendes Kapital, Anlagen und Kreditbestände bleiben erhalten; Team, Delegation und Fremdfinanzierung starten ohne Verpflichtungen. Der erste neue Kreditantrag wird kostenlos bereitgelegt. Alle neuen Systeme laufen in derselben deterministischen Online-/Offline-Simulation.
+Spielstände der Versionen 1, 2 und 3 werden auf Version 4 migriert. Vorhandene Kunden, Reserven und bestehende Rückversicherungsdeckung bleiben erhalten. Bis zu 250 bisherige Konten bzw. Versicherungspolicen werden ohne Bilanzänderung als Einzelverträge dargestellt; ein größerer Restbestand bleibt zusammengefasst. Bestehendes Kapital, Anlagen und Kreditbestände bleiben erhalten; Team, Delegation und Fremdfinanzierung starten ohne Verpflichtungen. Der erste neue Kreditantrag wird kostenlos bereitgelegt. Alle neuen Systeme laufen in derselben deterministischen Online-/Offline-Simulation.
 
 ## Tempo
 
@@ -66,7 +66,7 @@ Beim Öffnen wird dieselbe deterministische Simulation stundenweise nachgeholt, 
 - **Analyse:** Renditevergleich über annualisierte interne Zinsfüße mit Kaufkosten, erwarteten Anleiheausfällen und Projekt-Restwerten. Ein Stresstest zeigt Kapital und Solvenz nach einem gemeinsamen Zins-, Immobilien-, Kredit- und Großschadenschock, ohne den Spielstand zu verändern.
 - **Spielsteuern:** 24 % Unternehmenssteuer, 25 % private Einkommensteuer, Verlustvorträge, 2 % Konzern-Dividendensteuer, 25 % Ausschüttungssteuer an privat. Privatverbrauch 1.500 €/Monat, Job 2.400 €/Monat, Holdingkosten bei aktivem Geschäft 25 bis 600 €/Monat je nach Größe. Bewusst fiktive, vereinfachte Regeln.
 
-Kein automatischer Kapitaltransfer oder Rettung durch die Holding. Zahlungsunfähigkeit oder negatives Eigenkapital kann zur Abwicklung einer Tochter führen. Bedienhinweise und Modellbeschreibung stehen im Spiel in den Einstellungen.
+Keine automatische Rettung durch die Holding. Zahlungsunfähigkeit oder negatives Eigenkapital kann zur Abwicklung einer Tochter führen. Bedienhinweise und Modellbeschreibung stehen im Spiel in den Einstellungen.
 
 ## Lokal entwickeln
 

@@ -3,6 +3,7 @@ import http from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { resolve, extname, sep } from 'node:path';
 import { createGame, foundCompany, transfer, buyAsset } from '../engine.js';
+import { initialiseOffice } from '../operations.js';
 
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const root = resolve(import.meta.dirname, '..');
@@ -26,7 +27,7 @@ try {
   page.on('pageerror', error => errors.push(error.message));
   const s = createGame(); s.entities.private.cash = 60000;
   foundCompany(s, 'holding'); transfer(s, 'private', 'holding', 45000);
-  foundCompany(s, 'bank'); foundCompany(s, 'insurance'); buyAsset(s, 'holding', 'bund', 10000);
+  foundCompany(s, 'bank'); foundCompany(s, 'insurance'); s.insurance.clients = [12, 8, 1]; initialiseOffice(s, 'insurance', true); buyAsset(s, 'holding', 'bund', 10000);
   s.speed = 12; s.hour = 715; // Cross a month boundary during live interaction.
   await page.addInitScript(snapshot => {
     snapshot.lastSeen = Date.now(); localStorage.setItem('kapital-save-v1', JSON.stringify(snapshot));
@@ -50,7 +51,7 @@ try {
     const slider = document.querySelector('#insurance-price'); slider.focus(); slider.value = '1.2';
     slider.dispatchEvent(new Event('input', { bubbles: true })); // No change/release event.
   });
-  await page.waitForFunction(old => document.querySelector('[data-live="insurance-combined"]').textContent !== old, before);
+  assert.equal(await page.locator('[data-live="insurance-combined"]').textContent(), before, 'Existing signed policies retain their premium');
   assert.ok(await page.evaluate(() => originalPrice === document.activeElement && originalPrice.isConnected));
   await page.waitForFunction(() => document.querySelector('output[for="insurance-price"]').textContent.includes('120'));
   await page.evaluate(() => { const e = document.querySelector('#insurance-price'); e.value = '1.1'; e.dispatchEvent(new Event('input', { bubbles: true })); });

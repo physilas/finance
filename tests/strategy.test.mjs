@@ -15,7 +15,7 @@ test('v2 migration preserves balances and does not impose payroll or financing',
   delete s.career; delete s.management; delete s.financing; delete s.board;
   const before = structuredClone(s), restored = validateSave(s);
   assert.deepEqual(s, before); near(wealth(restored), wealth(before));
-  assert.equal(restored.version, 3); assert.equal(restored.board.applications.length, 1);
+  assert.equal(restored.version, 4); assert.equal(restored.board.applications.length, 1);
   assert.equal(payroll(restored), 0); assert.equal(restored.financing.notes.length, 0);
   assert.equal(restored.jobIncome, 2400); assert.equal(restored.management.policy.autoCredit, false);
 });
@@ -64,7 +64,7 @@ test('credit approval creates a real amortizing loan and conserves wealth except
   assert.equal(s.board.relationships[a.borrowerId], 1); validateSave(s);
 });
 test('unaffordable credit and duplicate decisions cannot mutate balances', () => {
-  const s = group(), a = willingApplication(s); s.entities.bank.cash = 19000;
+  const s = group(), a = willingApplication(s); s.entities.bank.cash = 1000;
   const before = structuredClone(s); assert.throws(() => decideApplication(s, a.id, 'standard')); assert.deepEqual(s, before);
   decideApplication(s, a.id, 'reject'); const rejected = structuredClone(s);
   assert.throws(() => decideApplication(s, a.id, 'standard')); assert.deepEqual(s, rejected);
@@ -94,7 +94,7 @@ test('manual cases remain available offline while delegation honors amount and r
   assert.ok(delegated.board.decisions.some(d => d.outcome === 'approved')); validateSave(delegated); validateSave(s);
 });
 test('product choices and risk staff affect future standard cohorts without repricing the old book', () => {
-  const s = group(); advanceHours(s, 1); const old = s.bank.loans.at(-1), oldRate = old.rate, oldPd = old.pd;
+  const s = group(); s.operations.companies.bank.manual = false; s.operations.companies.bank.contracts = []; s.operations.companies.bank.tasks = []; advanceHours(s, 1); const old = s.bank.loans.at(-1), oldRate = old.rate, oldPd = old.pd;
   hireExecutive(s, 'mara'); configureProduct(s, { name: 'Sicheres Wohnen', segment: 'property', term: 120, collateral: .7 });
   advanceHours(s, 1); const loan = s.bank.loans.at(-1);
   assert.equal(old.rate, oldRate); assert.equal(old.pd, oldPd); assert.equal(loan.productName, 'Sicheres Wohnen');

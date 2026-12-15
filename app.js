@@ -1,6 +1,7 @@
 import { createGame, catchUp, wealth, equity, quotes, assetValue, available, bankStats, insuranceStats, transfer, buyAsset, sellAsset, setPolicy, foundCompany, validateSave, runningProfit, expectedReturn, stressTest, OWNERS, NAMES, LINES, HOUR_MS } from './engine.js';
 import { bindLiveText, createLiveRenderer } from './ui.js';
 import { LIFE_GOALS, LIFESTYLES, EXECUTIVES, ROLES, BORROWERS, RIVALS, careerStats, setLife, buyHome, executive, payroll, hireExecutive, dismissExecutive, setDelegation, configureProduct, applicationAssessment, applicationPreview, reviewApplication, decideApplication, resolveCreditCrisis, fundingStats, drawFunding, repayFunding } from './engine.js';
+import { DEPARTMENTS, LEVELS, SKILLS, COURSES, workAreas, departmentFor, managerCapacity, reportingChain, officePayroll, campaignForecast, reinsuranceCover, hireEmployee, dismissEmployee, setSupervisor, setWorkAreas, promoteEmployee, trainEmployee, setManagerPolicy, assignTask, takeTask, planCampaign, planInvestment, planReinsurance, taskPreview, decideTask, requestRenewal } from './engine.js';
 
 const $ = s => document.querySelector(s);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -46,7 +47,11 @@ const button = (text, action, cls = '', attrs = '') => `<button class="${cls}" d
 const metric = (label, value, sub = '', cls = '', key = '') => `<div class="metric ${cls}"><span class="label">${label}</span><strong ${key ? `data-live="${key}"` : ''}>${value}</strong>${sub ? `<small>${sub}</small>` : ''}</div>`;
 const row = (label, value, cls = '', key = '') => `<div class="data-row"><span ${key ? `data-live="${key}-label"` : ''}>${label}</span><strong class="${cls}" ${key ? `data-live="${key}"` : ''}>${value}</strong></div>`;
 const live = (key, value) => `<span data-live="${key}">${value}</span>`;
-const growthHint = (stats, unit) => stats.growth.blocked ? 'Kapital zu knapp · Marketing ohne Neugeschäft' : `≈ ${stats.growth.net >= 0 ? '+' : ''}${numbers[1].format(stats.growth.net)} ${unit}/Mon. · davon Werbung +${numbers[1].format(stats.growth.paid)}`;
+const growthHint = (stats, unit) => {
+  const owner = unit === 'Konten' ? 'bank' : 'insurance';
+  if (state.operations.companies[owner].manual) return `Budgetentwurf ${eur(state[owner].policy.marketing)} · Kampagnen selbst planen und starten`;
+  return stats.growth.blocked ? 'Kapital zu knapp · Marketing ohne Neugeschäft' : `≈ ${stats.growth.net >= 0 ? '+' : ''}${numbers[1].format(stats.growth.net)} ${unit}/Mon. · davon Werbung +${numbers[1].format(stats.growth.paid)}`;
+};
 function goal(w) {
   const goals = [30000, 50000, 100000, 250000, 500000, 1000000, 2500000, 5000000, 6500000, 10000000, 25000000, 50000000, 100000000];
   const target = goals.find(t => t > w) || Math.ceil(w / 50000000) * 50000000 + 50000000;
@@ -137,11 +142,12 @@ function bank() {
     <div class="warning" data-company-warning ${warn ? '' : 'hidden'}>Kapital oder Liquidität knapp. Ausschüttung gesperrt.</div>
     <div class="metrics two">${metric('Kapitalquote', pct(b.capitalRatio), 'Ziel ≥ 14 %', b.capitalRatio < .14 ? 'negative' : '', 'bank-capital')}${metric('Liquidität', pct(b.liquidity, 0), 'Ziel ≥ 100 %', b.liquidity < 1 ? 'negative' : '', 'bank-liquidity')}</div>
     <button class="strategy-card" data-action="board"><span class="eyebrow">Dein Kreditausschuss</span><strong>${live('board-pending', `${state.board.applications.length} Anträge · ${state.bank.loans.filter(l => l.distressed).length} Krisenfälle`)}</strong><span>Kundenakten prüfen, Konditionen wählen und Beziehungen aufbauen ${icon('chevron')}</span></button>
-    <div class="quick-actions">${button('Eigenes Kreditprodukt', 'product', 'soft-button')}${button('Führungsteam', 'team', 'soft-button')}</div>
+    ${operationsCard('bank')}
+    <div class="quick-actions">${button('Eigenes Kreditprodukt', 'product', 'soft-button')}${button('Bankpersonal', 'workforce', 'soft-button', 'data-owner="bank"')}</div>
     ${section('Steuerung', button(icon('info'), 'bank-help', 'icon-button', 'aria-label="Bankmodell erklären"'))}
-    <div class="panel controls">${range('bank', 'depositRate', 'Einlagenzins', p.depositRate, 0, .08, .0001, pct(p.depositRate, 2), 'Höher = mehr Einlagen, höhere Zinskosten')}${range('bank', 'spread', 'Kreditaufschlag', p.spread, .015, .1, .0001, pct(p.spread, 2), 'Höher = mehr Marge, weniger Nachfrage')}
+    <div class="panel controls">${range('bank', 'depositRate', 'Zins neuer Konten', p.depositRate, 0, .08, .0001, pct(p.depositRate, 2), 'Höher = mehr Einlagen, höhere Zinskosten')}${range('bank', 'spread', 'Kreditaufschlag', p.spread, .015, .1, .0001, pct(p.spread, 2), 'Höher = mehr Marge, weniger Nachfrage')}
     <div class="control"><div class="control-label"><label>Kreditrisiko</label></div>${segmented('risk', ['Defensiv', 'Balance', 'Offensiv'], p.risk, 'bank')}<small>Neugeschäft · Risiko, Nachfrage und Kapitalbedarf</small></div>
-    ${range('bank', 'marketing', 'Marketing / Monat', p.marketing, 0, Math.min(30000, Math.max(500, Math.ceil(state.bank.clients * 20 / 50) * 50, p.marketing)), 1, eur(p.marketing), growthHint(b, 'Konten'))}</div>
+    ${range('bank', 'marketing', 'Kampagnenbudget · Entwurf', p.marketing, 0, Math.min(30000, Math.max(500, Math.ceil(state.bank.clients * 20 / 50) * 50, p.marketing)), 1, eur(p.marketing), growthHint(b, 'Konten'))}</div>
     ${section('Bilanz', button('Details', 'bank-help', 'text-button'))}<div class="panel">${row('Kundeneinlagen', compact(state.bank.deposits), '', 'bank-deposits')}${row('Kreditbestand', compact(b.loans), '', 'bank-loans')}${row('Zinsmarge', pct(b.margin), '', 'bank-margin')}${row('Notfallkredit', eur(state.entities.bank.debt), '', 'bank-debt')}${row('Ausschüttbar', compact(available(state, 'bank')), '', 'bank-free')}</div>
     <div class="quick-actions">${button('An Holding ausschütten', 'transfer', 'soft-button', 'data-from="bank" data-to="holding"')}${button('Anlagen', 'go-market', 'soft-button', 'data-owner="bank"')}</div>${portfolio('bank')}${reportBlock('bank')}`;
 }
@@ -150,18 +156,19 @@ function insurance() {
   const i = insuranceStats(state), p = state.insurance.policy;
   return `${entityHead('insurance', 'Risiko zeichnen. Reserven halten.')}
     <div class="warning" data-company-warning ${i.growth.blocked ? '' : 'hidden'}>Neugeschäft gestoppt. Mehr Eigenkapital erforderlich.</div>
-    <div class="metrics two">${metric('Solvenz', pct(i.solvency, 0), 'Ziel ≥ 150 %', i.solvency < 1.5 ? 'negative' : '', 'insurance-solvency')}${metric('Combined Ratio', pct(i.combined), 'Erwartung · unter 100 % profitabel', i.combined > 1 ? 'negative' : '', 'insurance-combined')}</div>
+    <div class="metrics two">${metric('Solvenz', pct(i.solvency, 0), 'Ziel ≥ 150 %', i.solvency < 1.5 ? 'negative' : '', 'insurance-solvency')}${metric('Combined Ratio', i.premium > 0 ? pct(i.combined) : '—', 'Erwartung · unter 100 % profitabel', i.combined > 1 ? 'negative' : '', 'insurance-combined')}</div>
+    ${operationsCard('insurance')}
     ${section('Underwriting', button(icon('info'), 'insurance-help', 'icon-button', 'aria-label="Versicherungsmodell erklären"'))}
-    <div class="panel controls">${range('insurance', 'price', 'Prämienniveau', p.price, .8, 1.6, .01, pct(p.price, 0), 'Höher = mehr Ertrag, weniger Wachstum')}${range('insurance', 'reinsurance', 'Rückversicherung', p.reinsurance, 0, .9, .01, pct(p.reinsurance, 0), 'Gibt Schadenrisiko gegen laufende Kosten ab')}
+    <div class="panel controls">${range('insurance', 'price', 'Prämie neuer Angebote', p.price, .8, 1.6, .01, pct(p.price, 0), 'Höher = mehr Ertrag, weniger Wachstum')}${range('insurance', 'reinsurance', 'Rückversicherung · Entwurf', p.reinsurance, 0, .9, .01, pct(p.reinsurance, 0), 'Wirkt erst nach Abschluss eines Rückversicherungsvertrags')}
     <div class="control"><div class="control-label"><label>Neugeschäft</label></div>${segmented('mix', ['Privatkunden', 'Gemischt', 'Gewerbe'], p.mix, 'insurance')}<small>Gewerbe: größere Prämien und größere Einzelschäden</small></div>
-    ${range('insurance', 'marketing', 'Marketing / Monat', p.marketing, 0, Math.min(30000, Math.max(500, Math.ceil(i.premium / 12 * .4 / 50) * 50, p.marketing)), 1, eur(p.marketing), growthHint(i, 'Verträge'))}</div>
+    ${range('insurance', 'marketing', 'Kampagnenbudget · Entwurf', p.marketing, 0, Math.min(30000, Math.max(500, Math.ceil(i.premium / 12 * .4 / 50) * 50, p.marketing)), 1, eur(p.marketing), growthHint(i, 'Verträge'))}</div>
     ${section('Risikobuch')}<div class="panel">${LINES.map((l, idx) => row(`${l.name} · ${num(state.insurance.clients[idx])} Verträge`, `${eur(l.premium * p.price)} / J.`, '', `insurance-line-${idx}`)).join('')}${row('Jahresprämien', compact(i.premium), '', 'insurance-premium')}${row('Schadenreserven', compact(state.insurance.reserves), '', 'insurance-reserves')}${row('Kapitalbedarf · SCR', compact(i.scr), '', 'insurance-scr')}</div>
     <div class="quick-actions">${button('An Holding ausschütten', 'transfer', 'soft-button', 'data-from="insurance" data-to="holding"')}${button('Anlagen', 'go-market', 'soft-button', 'data-owner="insurance"')}</div>${portfolio('insurance')}${reportBlock('insurance')}`;
 }
 function foundationView(id) {
   const holding = id === 'holding', cost = holding ? 500 : id === 'bank' ? 20000 : 10000;
   const ready = holding ? state.entities.private.cash >= cost : state.entities.holding.founded && state.entities.holding.cash >= cost;
-  return `<div class="page-title"><div><span class="eyebrow">${state.entities[id].closed ? 'Ein neuer Anlauf' : 'Von Anfang an'}</span><h1>${NAMES[id]}</h1></div><span class="entity-badge">${icon(id)}</span></div><section class="foundation-card"><span class="foundation-icon">${icon(id)}</span><h2>${holding ? 'Dein erster Baustein.' : id === 'bank' ? 'Aus klein wird Bank.' : 'Risiko wird Geschäft.'}</h2><p>${holding ? 'Gründe deine Holding. Sie hält später deine Unternehmen und bündelt dein Kapital.' : id === 'bank' ? 'Eine kleine Bank mit 18 Konten, 90.000 € Einlagen und 70.000 € Krediten. Du steuerst Risiko, Marge und Wachstum.' : 'Starte mit 21 Verträgen. Prämien finanzieren Schäden, Rückversicherung federt Risiken ab.'}</p><div class="panel">${row(holding ? 'Gründungskosten' : 'Benötigtes Eigenkapital', eur(cost))}${row(holding ? 'Dein Privatkapital' : 'Kasse der Holding', eur(state.entities[holding ? 'private' : 'holding'].cash), '', 'foundation-funds')}</div>${button(holding ? 'Für 500 € gründen' : `Mit ${eur(cost)} gründen`, 'found', 'primary-button', `data-id="${id}" ${ready ? '' : 'disabled'}`)}${!holding && state.entities.holding.founded ? button('Privatkapital in Holding einzahlen', 'transfer', 'soft-button full', 'data-from="private" data-to="holding"') : !holding ? button('Zuerst Holding gründen', 'nav', 'soft-button full', 'data-view="holding"') : ''}<p class="footnote">${holding ? 'Einkommen aus deinem Job: 2.400 €/Monat. Nach Lebenshaltung und Spielsteuer sparst du anfangs 675 €/Monat.' : 'Das Startkapital wird übertragen, nicht ausgegeben. Vereinfachte Gründungsgrenzen für das Spiel.'}</p></section>`;
+  return `<div class="page-title"><div><span class="eyebrow">${state.entities[id].closed ? 'Ein neuer Anlauf' : 'Von Anfang an'}</span><h1>${NAMES[id]}</h1></div><span class="entity-badge">${icon(id)}</span></div><section class="foundation-card"><span class="foundation-icon">${icon(id)}</span><h2>${holding ? 'Dein erster Baustein.' : id === 'bank' ? 'Aus klein wird Bank.' : 'Risiko wird Geschäft.'}</h2><p>${holding ? 'Gründe deine Holding. Sie hält später deine Unternehmen und bündelt dein Kapital.' : id === 'bank' ? 'Starte mit 20.000 € Eigenkapital und ohne Kunden. Du gewinnst Kunden, schließt Verträge ab und baust dein Team auf.' : 'Starte ohne Kunden. Gewinne erste Interessenten, schließe Verträge ab und entscheide über Rückversicherung. Später übernimmt dein Team einzelne Arbeitsbereiche.'}</p><div class="panel">${row(holding ? 'Gründungskosten' : 'Benötigtes Eigenkapital', eur(cost))}${row(holding ? 'Dein Privatkapital' : 'Kasse der Holding', eur(state.entities[holding ? 'private' : 'holding'].cash), '', 'foundation-funds')}</div>${button(holding ? 'Für 500 € gründen' : `Mit ${eur(cost)} gründen`, 'found', 'primary-button', `data-id="${id}" ${ready ? '' : 'disabled'}`)}${!holding && state.entities.holding.founded ? button('Privatkapital in Holding einzahlen', 'transfer', 'soft-button full', 'data-from="private" data-to="holding"') : !holding ? button('Zuerst Holding gründen', 'nav', 'soft-button full', 'data-view="holding"') : ''}<p class="footnote">${holding ? 'Einkommen aus deinem Job: 2.400 €/Monat. Nach Lebenshaltung und Spielsteuer sparst du anfangs 675 €/Monat.' : 'Das Startkapital wird übertragen, nicht ausgegeben. Vereinfachte Gründungsgrenzen für das Spiel.'}</p></section>`;
 }
 function range(owner, key, label, value, min, max, step, formatted, hint) {
   return `<div class="control"><div class="control-label"><label for="${owner}-${key}">${label}</label><output for="${owner}-${key}">${formatted}</output></div><input id="${owner}-${key}" type="range" min="${min}" max="${max}" step="${step}" value="${value}" data-policy="${key}" data-owner="${owner}" ${state.entities[owner].closed ? 'disabled' : ''}><small ${key === 'marketing' ? `data-live="${owner}-growth"` : ''}>${hint}</small></div>`;
@@ -235,6 +242,10 @@ function refreshLiveView({ interacting = false } = {}) {
     }
   }
   if (['holding', 'bank', 'insurance'].includes(view)) {
+    if (view !== 'holding') {
+      const company = state.operations.companies[view];
+      write(`work-${view}-pending`, `${company.tasks.length} offene Vorgänge · ${company.staff.length} Mitarbeiter`);
+    }
     write('entity-equity', eur(equity(state, view))); write('entity-cash', eur(state.entities[view].cash));
     write('entity-profit', signed(runningProfit(state, view)), tone(runningProfit(state, view)));
     const funds = state.entities[view === 'holding' ? 'private' : 'holding'].cash;
@@ -259,7 +270,7 @@ function refreshLiveView({ interacting = false } = {}) {
   if (view === 'insurance') {
     const i = insuranceStats(state);
     write('insurance-solvency', pct(i.solvency, 0), i.solvency < 1.5 ? 'negative' : '');
-    write('insurance-combined', pct(i.combined), i.combined > 1 ? 'negative' : '');
+    write('insurance-combined', i.premium > 0 ? pct(i.combined) : '—', i.combined > 1 ? 'negative' : '');
     write('insurance-premium', compact(i.premium)); write('insurance-reserves', compact(state.insurance.reserves));
     write('insurance-scr', compact(i.scr)); write('insurance-growth', growthHint(i, 'Verträge'));
     LINES.forEach((line, idx) => {
@@ -298,6 +309,7 @@ function refreshLiveSections() {
 }
 function openSheet(title, body, cls = '') {
   const sheet = $('#sheet');
+  sheet.dataset.workScreen = '';
   sheet.className = cls;
   sheet.innerHTML = `<div class="sheet-handle"></div><div class="sheet-heading"><h2 id="sheet-title">${title}</h2>${button(icon('close'), 'close', 'icon-button', 'aria-label="Schließen"')}</div><div class="sheet-body">${body}</div>`;
   if (!sheet.open) sheet.showModal();
@@ -338,7 +350,7 @@ function reportSheet(owner = 'holding') {
   openSheet(`${NAMES[owner]} · Abschluss`, `<p class="sheet-note">${state.lastReport ? `Letzter abgeschlossener Monat: ${state.lastReport.month}` : 'Laufender Monat · Steuern werden zum Monatsende gebucht.'}</p><div class="panel">${row('Erträge', eur(r.income))}${row('Realisierte Kursgewinne', signed(r.investment))}${row('Zinsaufwand', '−' + eur(r.interest))}${row('Betrieb & Gebühren', '−' + eur(r.costs))}${row('Schäden & Ausfälle', '−' + eur(r.losses))}${row('Steuern', '−' + eur(r.tax))}${row('Ergebnis', signed(profit), tone(profit))}</div><p class="sheet-note">Marktwertänderungen offener Anlagen verändern das Eigenkapital, aber nicht das Betriebsergebnis. Kreditrückzahlungen, Einlagen und Reservenauszahlungen sind keine Erträge oder neuen Kosten.</p>`);
 }
 function settingsSheet() {
-  openSheet('Dein Spiel', `<div class="settings-status"><span class="status-dot ${offlineReady ? '' : 'paused'}"></span><span id="offline-status">${offlineReady ? 'Offline bereit' : 'Offline-Cache wird vorbereitet …'}</span></div><div class="panel">${button('Nach Updates suchen', 'update', 'settings-row', 'id="update-button"')}${button(`Speicherstände <span>3 Plätze ${icon('chevron')}</span>`, 'slots', 'settings-row')}${button(`Spieltempo <span>${state.speed}× ${icon('chevron')}</span>`, 'time', 'settings-row')}${button(`Anleitung <span>${icon('chevron')}</span>`, 'guide', 'settings-row')}${button(`Simulation & Formeln <span>${icon('chevron')}</span>`, 'model', 'settings-row')}${button(`Spielstand exportieren <span>${icon('download')}</span>`, 'export', 'settings-row')}<label class="settings-row file-label">Spielstand importieren <input id="import-file" type="file" accept=".json,application/json">${icon('plus')}</label>${button(`Neues Spiel <span>${icon('chevron')}</span>`, 'reset', 'settings-row danger')}</div><p class="sheet-note">Updates werden mit Internet beim Start automatisch gesucht. Neue Versionen installierst du per Knopfdruck; dein Spielstand bleibt erhalten.</p><p class="sheet-note">Alles bleibt auf diesem Gerät. Regelmäßig ein Backup exportieren: Das Löschen von Website-Daten entfernt auch den Spielstand.</p><p class="version">KAPITAL · v1.4 · dein Leben, deine Entscheidungen.</p>`);
+  openSheet('Dein Spiel', `<div class="settings-status"><span class="status-dot ${offlineReady ? '' : 'paused'}"></span><span id="offline-status">${offlineReady ? 'Offline bereit' : 'Offline-Cache wird vorbereitet …'}</span></div><div class="panel">${button('Nach Updates suchen', 'update', 'settings-row', 'id="update-button"')}${button(`Speicherstände <span>3 Plätze ${icon('chevron')}</span>`, 'slots', 'settings-row')}${button(`Spieltempo <span>${state.speed}× ${icon('chevron')}</span>`, 'time', 'settings-row')}${button(`Anleitung <span>${icon('chevron')}</span>`, 'guide', 'settings-row')}${button(`Simulation & Formeln <span>${icon('chevron')}</span>`, 'model', 'settings-row')}${button(`Spielstand exportieren <span>${icon('download')}</span>`, 'export', 'settings-row')}<label class="settings-row file-label">Spielstand importieren <input id="import-file" type="file" accept=".json,application/json">${icon('plus')}</label>${button(`Neues Spiel <span>${icon('chevron')}</span>`, 'reset', 'settings-row danger')}</div><p class="sheet-note">Updates werden mit Internet beim Start automatisch gesucht. Neue Versionen installierst du per Knopfdruck; dein Spielstand bleibt erhalten.</p><p class="sheet-note">Alles bleibt auf diesem Gerät. Regelmäßig ein Backup exportieren: Das Löschen von Website-Daten entfernt auch den Spielstand.</p><p class="version">KAPITAL · v1.5 · dein Unternehmen, dein Team.</p>`);
   refreshUpdateControls();
 }
 function refreshUpdateControls() {
@@ -461,13 +473,114 @@ const HELP = {
   'wealth-help': ['Dein Vermögensnetz', '<p>Du besitzt die Holding. Die Holding besitzt jeweils 100 % der Bank und Versicherung.</p><div class="ownership-tree"><span>Du · Privatvermögen</span><i>↓ 100 %</i><span>Holding · eigenes Kapital</span><i>↓ 100 %</i><div><span>Bank</span><span>Versicherung</span></div></div><p>Gesamtvermögen = Privatvermögen + eigenes Holdingvermögen + Eigenkapital der Bank + Eigenkapital der Versicherung. Beteiligungen werden einmal gezählt. Kundeneinlagen und Schadenreserven gehören dir nicht.</p><p>Start: 25.000 € privat und keine Unternehmen. Holding gründen: 500 €. Kleine Bank starten: 20.000 € Eigenkapital; Versicherung: 10.000 €.</p>'],
   economy: ['Die Wirtschaft', '<p>Leitzins, Inflation und Wachstum folgen einem gemeinsamen Konjunkturzyklus mit zufälligen Schocks.</p><p>Hohe Zinsen erhöhen neue Kreditzinsen und Kassenverzinsung, verteuern Einlagen und senken bestehende Anleihekurse. Rezessionen treiben Kreditausfälle und Immobilienleerstand. Inflation erhöht Schadenkosten und Instandhaltung.</p><p>In Kreditkrisen verschlechtern sich Ratings und Rückversicherungspreise. Die besten Entscheidungen ändern sich mit dem Umfeld.</p>'],
   'bank-help': ['So arbeitet deine Bank', '<p>Einlagen finanzieren Kredite. Die Bank verdient Kreditzinsen, Kontogebühren, Abschlussgebühren und Zinsen auf ihre Kasse.</p><p>Deine Einstellungen gelten für neue Kredite. Alte Kredite behalten Zins und Risiko bis zur Tilgung. Höhere Aufschläge bremsen Nachfrage; riskantere Kunden zahlen mehr, fallen häufiger aus und binden mehr Kapital.</p><p>Kapitalquote = Eigenkapital / risikogewichtete Aktiva. Unter 14,5 % entsteht kein weiteres Kreditvolumen. Ausschüttungen halten 14 % und einen Kassenpuffer ein. Liquidität = Kasse plus 85 % der Anleihewerte / (20 % der Einlagen + 10 % der Notfallschulden).</p><p>Bei Liquiditätsmangel wird ein teurer Notfallkredit gezogen. Ausfälle reduzieren Kreditbestand und Eigenkapital; ein Teil wird verwertet. Bei Zahlungsunfähigkeit oder negativem Eigenkapital wird die Bank abgewickelt.</p>'],
-  'insurance-help': ['So arbeitet deine Versicherung', '<p>Kfz-, Wohn- und Gewerbeverträge liefern laufend anteilige Prämien. Schäden treten zufällig ein: Häufigkeit folgt einer Poisson-Verteilung, Schadenhöhe einer Lognormalverteilung. Seltene Unwetter treffen viele Verträge gleichzeitig.</p><p>Ein Schaden senkt sofort das Ergebnis und erhöht die Reserven. Seine spätere Auszahlung reduziert Kasse und Reserven zugleich. Rückversicherung übernimmt den eingestellten Anteil neuer Schäden und kostet eine Prämie mit Risikoaufschlag.</p><p>Combined Ratio = erwartete Nettoschäden + Rückversicherung + Betriebskosten, geteilt durch Prämien. Unter 100 % ist das Versicherungsgeschäft vor Kapitalanlage profitabel.</p><p>Neue Verträge entstehen automatisch. Marketing wirbt zusätzliche Kunden; höhere Prämien senken die Abschlussquote. Mehr Budget hat abnehmenden Zusatznutzen. Das Neugeschäft folgt deiner Zielgruppe. Unter dem Marketingregler steht die aktuelle Monatsprognose inklusive Werbeanteil. Das ganze Budget wird als laufende Ausgabe gebucht.</p><p>Solvenz = Eigenkapital / risikobasiertem Kapitalbedarf (SCR). Reserven, Katastrophen und riskante Anlagen binden Kapital. Unter 125 % stoppt Neugeschäft; Ausschüttungen halten 150 % ein. Bestehende Verträge laufen weiter. Das Modell bündelt laufende Jahresverträge und rechnet Prämien zeitanteilig ab.</p>'],
+  'insurance-help': ['So arbeitet deine Versicherung', '<p>Kfz-, Wohn- und Gewerbeverträge liefern laufend anteilige Prämien. Schäden treten zufällig ein: Häufigkeit folgt einer Poisson-Verteilung, Schadenhöhe einer Lognormalverteilung. Seltene Unwetter treffen viele Verträge gleichzeitig.</p><p>Ein Schaden senkt sofort das Ergebnis und erhöht die Reserven. Seine spätere Auszahlung reduziert Kasse und Reserven zugleich. Rückversicherung übernimmt den eingestellten Anteil neuer Schäden und kostet eine Prämie mit Risikoaufschlag.</p><p>Combined Ratio = erwartete Nettoschäden + Rückversicherung + Betriebskosten, geteilt durch Prämien. Unter 100 % ist das Versicherungsgeschäft vor Kapitalanlage profitabel.</p><p>Neue Anfragen treffen auf deinem Schreibtisch ein. Kundengewinnung und Vertragsabschluss sind getrennte Aufgaben. Ohne Mitarbeiter erledigst du beide selbst. Kampagnen werden einzeln geplant und erst beim Start bezahlt; sie erzeugen Interessenten, keine fertigen Verträge. Bestehende Einzelverträge behalten ihre Prämien bis zur bearbeiteten Verlängerung. Schadensprüfung und Auszahlung sind ebenfalls getrennte Aufgaben. Bank und Versicherung haben eigene Mitarbeiter und Teamleitungen mit zugewiesenen Arbeitsbereichen.</p><p>Solvenz = Eigenkapital / risikobasiertem Kapitalbedarf (SCR). Reserven, Katastrophen und riskante Anlagen binden Kapital. Unter 125 % stoppt Neugeschäft; Ausschüttungen halten 150 % ein. Bestehende Verträge laufen weiter. Das Modell bündelt laufende Jahresverträge und rechnet Prämien zeitanteilig ab.</p>'],
   guide: ['Dein erster Schritt', '<ol><li><b>Klein anfangen.</b> Du startest mit 25.000 € und 2.400 € monatlichem Jobeinkommen. Gründe zuerst die Holding für 500 €, zahle Privatkapital ein und eröffne eine Bank (20.000 €) oder Versicherung (10.000 €).</li><li><b>Bank steuern.</b> Zinsen und Risiko bestimmen Marge, Nachfrage und Kapitalbedarf.</li><li><b>Versicherung ausbalancieren.</b> Prämien, Wachstum und Rückversicherung gegeneinander abwägen.</li><li><b>Kapital verteilen.</b> Gewinne ausschütten, Unternehmen stärken oder über den Markt investieren.</li><li><b>Dein Leben planen.</b> Auf der Privatkarte legst du Job, Lebensstandard, Holdinggehalt und persönliche Ziele fest.</li><li><b>Deine Bank führen.</b> Im Kreditausschuss prüfst du Firmenkunden und wählst Konditionen. In der Produktwerkstatt gestaltest du das künftige Standardgeschäft.</li><li><b>Verantwortung verteilen.</b> Stelle in der Holding Vorstände ein, setze Delegationsgrenzen und finanziere Wachstum mit passenden Laufzeiten. Gehälter, Zins und Tilgung brauchen echte Liquidität.</li><li><b>Zeit arbeiten lassen.</b> Fortschritt läuft beim nächsten Öffnen weiter. Offene Kreditanträge und Krisenentscheidungen warten auf dich.</li></ol><p>Fürs iPhone: Die GitHub-Seite einmal in Safari öffnen → Teilen → Zum Home-Bildschirm. Die installierte App einmal online öffnen und in Einstellungen auf „Offline bereit“ achten. Danach funktioniert sie ohne Verbindung. Eine heruntergeladene HTML-Datei allein reicht nicht.</p><p>Die Kassen bewegen sich in Spielstunden, standardmäßig alle 5 echten Sekunden. Monatsabschlüsse erscheinen nach einer echten Stunde. Das Tempo lässt sich ändern.</p>'],
   model: ['Unter der Oberfläche', '<p>Alle Unternehmen bilanzieren getrennt. Es gibt keine automatische Rettung durch die Holding. Gesteuert wird in festen Spielstunden; Zufallsereignisse fallen täglich an. Offline wird dieselbe Simulation mit gespeichertem Zufallszustand nachgeholt.</p><p><b>Anleihen:</b> Kurs = Barwert der Monatskupons + Barwert der Tilgung. Drei fiktive Agenturen bewerten die Bonität. Jährliche Ausfallrisiken reichen von 0,04 % bei AAA bis 20 % bei CCC. Ein Emittentenausfall trifft alle gehaltenen Positionen desselben Emittenten. Der Markt bildet danach neue Emissionen ab.</p><p><b>Immobilien:</b> Miete × (1 − Leerstand) − Instandhaltung. Marktpreise reagieren auf Zinsen, Inflation, Wachstum und Schocks.</p><p><b>Projekte:</b> Erst bauen, dann Erträge; fallender Restwert, Bauverzögerungen und konjunkturabhängige Auszahlungen. Hohe Ausschüttung ist nicht gleich hohe Gesamtrendite.</p><p><b>Spielsteuern:</b> Unternehmen 24 %, privat 25 % auf positive Monatsergebnisse mit Verlustvortrag. Konzerninterne Dividenden kosten 2 %, Holding an privat 25 %. Privatverbrauch 1.500 €/Monat, Jobeinkommen 2.400 €/Monat. Nach diesen Kosten und Spielsteuer sparst du anfangs 675 €/Monat. Holdingkosten wachsen mit den Unternehmen von 25 auf maximal 600 €/Monat. Eine leere Holding kostet laufend nichts. Diese vereinfachten, fiktiven Regeln sind keine Abbildung des Steuerrechts.</p><p>Kein Börsenhandel, keine Echtmarktdaten, keine externen Dienste. Eine Wirtschaftssimulation mit bewusst vereinfachter Regulierung.</p>'],
 };
 function careerCard() {
   const life = careerStats(state);
   return `<button class="strategy-card" data-action="private"><span class="eyebrow">Dein Weg · ${live('life-progress', `${Math.round(life.progress * 100)} %`)}</span><strong>${live('life-target', LIFE_GOALS[state.career.goal])}</strong><span>${live('life-summary', `${numbers[1].format(life.runway)} Monate Reserve · ${eur(life.independentIncome)} eigenes Einkommen/Mon.`)}</span></button>`;
+}
+function operationsCard(owner) {
+  const c = state.operations.companies[owner];
+  return `<button class="strategy-card" data-action="workdesk" data-owner="${owner}"><span class="eyebrow">${NAMES[owner]} · dein Arbeitsplatz</span><strong>${live(`work-${owner}-pending`, `${c.tasks.length} offene Vorgänge · ${c.staff.length} Mitarbeiter`)}</strong><span>Ohne Auftrag kein Abschluss. Du entscheidest, wer die Arbeit übernimmt.</span></button><div class="quick-actions">${button('Einzelverträge', 'work-contracts', 'soft-button', `data-owner="${owner}"`)}${button('Personal', 'workforce', 'soft-button', `data-owner="${owner}"`)}${button('Marketing', 'work-marketing', 'soft-button', `data-owner="${owner}"`)}</div>`;
+}
+const taskNames = { prospect: 'Kunden gewinnen', policy: 'Versicherungsantrag', renewal: 'Verlängerung', account: 'Kontoeröffnung', loan: 'Kreditantrag', board_loan: 'Firmenkredit', campaign: 'Kampagnenauftrag', claim_review: 'Schadensprüfung', claim_pay: 'Schadensauszahlung', investment: 'Investment', reinsurance: 'Rückversicherungsvertrag', support: 'Kundensupport' };
+const workNav = owner => `<div class="quick-actions work-nav">${button('Schreibtisch', 'workdesk', 'soft-button', `data-owner="${owner}"`)}${button('Personal', 'workforce', 'soft-button', `data-owner="${owner}"`)}${button('Verträge', 'work-contracts', 'soft-button', `data-owner="${owner}"`)}${button('Marketing', 'work-marketing', 'soft-button', `data-owner="${owner}"`)}${button('Investments', 'work-investments', 'soft-button', `data-owner="${owner}"`)}${owner === 'insurance' ? button('Rückversicherung', 'work-reinsurance', 'soft-button', `data-owner="${owner}"`) : ''}</div>`;
+function workdeskSheet(owner) {
+  const c = state.operations.companies[owner];
+  openSheet(`${NAMES[owner]} · Schreibtisch`, `${workNav(owner)}<p class="sheet-note">Neue Verträge und Werbung brauchen deine Entscheidung oder einen beauftragten Mitarbeiter. Ohne Führungskraft teilst du einzelne Aufgaben zu. Teamleitungen teilen Mitarbeiter ein; mit Entscheidungsrecht erledigen sie Standardfälle selbst. Vorgänge verfallen nicht.</p><div class="panel">${row('Offene Vorgänge', num(c.tasks.length))}${row('Mitarbeiter / Führungskräfte', `${c.staff.filter(e => e.rank === 'employee').length} / ${c.staff.filter(e => e.rank !== 'employee').length}`)}${row('Gehälter im Unternehmen / Monat', eur(officePayroll(state, owner)))}</div>
+    ${section('Deine Vorgänge')}<div class="panel">${c.tasks.length ? [...c.tasks].sort((a, b) => (a.status === 'working') - (b.status === 'working')).map(task => button(`<span>${esc(task.name)}<small>${taskNames[task.kind]} · ${task.status === 'working' ? `${Math.ceil(task.remaining)} Spielstunden Bearbeitung` : task.status === 'review' ? 'Vorbereitet · deine Entscheidung' : task.escalated ? 'Zur Chefsache gemacht' : 'Noch nicht bearbeitet'}</small></span>${icon('chevron')}`, 'work-task', 'decision-row', `data-owner="${owner}" data-id="${task.id}"`)).join('') : '<div class="empty small">Alles erledigt. Neue Anfragen treffen mit der Zeit und durch gestartete Kampagnen ein.</div>'}</div>
+    ${owner === 'bank' ? button('Große Firmenkredite & Krisenfälle', 'board', 'soft-button full') : ''}
+    ${c.history.length ? `${section('Was dein Unternehmen erledigt hat')}<div class="strategy-list">${c.history.slice(0, 8).map(h => `<article class="strategy-detail"><p>${esc(h.text)}</p><small>${dateLabel(h.hour)}</small></article>`).join('')}</div>` : ''}`);
+  $('#sheet').dataset.workScreen = 'desk'; $('#sheet').dataset.workOwner = owner;
+  $('#sheet').dataset.workKey = c.tasks.map(t => `${t.id}:${t.status}`).join('|');
+}
+function workforceSheet(owner) {
+  const c = state.operations.companies[owner];
+  openSheet(`${NAMES[owner]} · Personal`, `${workNav(owner)}<p class="sheet-note">Alle Personen gehören zu diesem Unternehmen und werden von ihm bezahlt. Du → Geschäftsleitung → Teamleitung → Mitarbeiter. Nur die von dir eingeräumten Entscheidungsrechte werden automatisch ausgeübt. Neue Führungskräfte bereiten zunächst Entscheidungen für dich vor.</p>
+    <div class="panel">${row('Laufende Gehälter / Monat', eur(officePayroll(state, owner)))}${row('Offene Gehälter', eur(c.arrears), c.arrears > .01 ? 'negative' : '')}${row('Unternehmenskasse', eur(state.entities[owner].cash))}</div>
+    ${section('Deine Organisation')}<div class="strategy-list">${c.staff.length ? [...c.staff].sort((a, b) => reportingChain(c, a).length - reportingChain(c, b).length).map(e => {
+      const boss = c.staff.find(p => p.id === e.parentId), depth = reportingChain(c, e).length;
+      return `<button class="strategy-detail org-person" data-action="work-person" data-owner="${owner}" data-id="${e.id}" data-depth="${depth}"><div class="strategy-heading"><h3>${esc(e.name)}</h3><b>${eur(e.salary)}/Mon.</b></div><p>${LEVELS[e.rank]} · ${DEPARTMENTS[e.department]}${e.teamName ? `<br>${esc(e.teamName)}` : ''}<br>Berichtet an ${boss ? esc(boss.name) : 'dich'}${e.training ? `<br>Fortbildung · noch ${Math.ceil(e.training.remaining)} Spielstunden` : ''}</p><small>${e.areas.map(area => `${DEPARTMENTS[area]} ${Math.round(e.knowledge[area])}`).join(' · ')}${e.rank !== 'employee' ? `<br>${c.staff.filter(p => p.parentId === e.id).length}/${managerCapacity(e)} direkte Mitarbeiter · ${e.policy.mode === 'delegate' ? 'Standardentscheidungen delegiert' : 'Du entscheidest'}` : ''}</small></button>`;
+    }).join('') : '<p class="sheet-note">Du erledigst die Arbeit selbst. Stelle deinen ersten Mitarbeiter ein und weise ihm einen Vorgang zu.</p>'}</div>
+    ${section('Einzeln einstellen')}<p class="sheet-note">Zur Einstellung müssen drei Monatsgehälter in der Unternehmenskasse liegen. Neue Bewerbungen kommen monatlich. Du kannst Fachkräfte einstellen und später befördern oder direkt Führungskräfte anwerben.</p><div class="strategy-list">${c.candidates.map(e => `<article class="strategy-detail"><div class="strategy-heading"><h3>${esc(e.name)}</h3><b>${eur(e.salary)}/Mon.</b></div><p>${LEVELS[e.rank]} · ${DEPARTMENTS[e.department]}</p><small>${Object.entries(SKILLS).map(([key, label]) => `${label} ${Math.round(e.skills[key])}`).join(' · ')}</small>${button('Diese Person einstellen', 'work-hire', 'soft-button full', `data-owner="${owner}" data-id="${e.id}" ${state.entities[owner].cash < e.salary * 3 || c.arrears > .01 ? 'disabled' : ''}`)}</article>`).join('')}</div>`);
+}
+function employeeSheet(owner, id) {
+  const c = state.operations.companies[owner], e = c.staff.find(p => p.id === id); if (!e) return workforceSheet(owner);
+  const ranks = { employee: 0, lead: 1, director: 2 };
+  const bosses = c.staff.filter(b => ranks[b.rank] > ranks[e.rank] && e.areas.every(area => b.areas.includes(area)));
+  const members = c.staff.filter(p => ranks[p.rank] < ranks[e.rank] && p.parentId !== id && p.areas.every(area => e.areas.includes(area)));
+  openSheet(e.name, `<span class="eyebrow">${NAMES[owner]} · ${LEVELS[e.rank]} · ${DEPARTMENTS[e.department]}</span><div class="panel">${row('Gehalt / Monat', eur(e.salary))}${row('Erfahrung', `${e.experience} Monate`)}${Object.entries(SKILLS).map(([key, label]) => row(label, `${Math.round(e.skills[key])}/100`)).join('')}${e.rank !== 'employee' ? row('Führungsspanne', `${c.staff.filter(p => p.parentId === id).length}/${managerCapacity(e)}`) : ''}</div>
+    ${section('Arbeitsbereiche und Teamzuschnitt')}<form id="work-areas-form" class="strategy-form" data-owner="${owner}" data-id="${id}">${e.rank !== 'employee' ? `<label for="staff-team-name">Teamname<input id="staff-team-name" maxlength="40" value="${esc(e.teamName)}" required></label>` : ''}${workAreas(owner).map(area => `<label class="check-label"><input name="work-area" type="checkbox" value="${area}" ${e.areas.includes(area) ? 'checked' : ''} ${e.rank === 'director' ? 'disabled' : ''}> ${DEPARTMENTS[area]} · Bereichswissen ${Math.round(e.knowledge[area])}/100</label>`).join('')}<p class="sheet-note">Mehrere Bereiche ergeben ein gemischtes Team. Ein Bereich ergibt ein Fachteam. Alle Teammitglieder müssen zu den Bereichen ihrer Führungskraft passen. Fachfortbildungen verteilen ihren Lerngewinn auf die zugewiesenen Bereiche; Spezialisierung verbessert ein Gebiet schneller.</p>${formError}<button class="primary-button" type="submit">Arbeitsbereiche übernehmen</button></form>
+    ${section('Wem berichtet diese Person?')}<form id="supervisor-form" class="strategy-form" data-owner="${owner}" data-id="${id}"><label for="staff-supervisor">Vorgesetzter<select id="staff-supervisor">${options([['', 'Direkt an dich'], ...bosses.map(b => [b.id, `${b.name} · ${LEVELS[b.rank]}`])], e.parentId ?? '')}</select></label><p class="sheet-note">Mitarbeiter ohne Teamleitung brauchen einzelne Aufträge von dir. Zugeordnete Mitarbeiter werden durch ihre Führungskraft eingeteilt. Bei einer höheren Managementebene müssen alle Führungskräfte der Kette das Geschäft delegieren; sonst kommt die Entscheidung zu dir.</p>${formError}<button class="primary-button" type="submit">Berichtslinie übernehmen</button></form>
+    ${e.rank !== 'employee' ? `${section('Deine Teammitglieder')}<div class="panel">${c.staff.filter(p => p.parentId === id).map(p => button(`<span>${esc(p.name)}<small>${LEVELS[p.rank]} · ${DEPARTMENTS[p.department]}</small></span>${icon('chevron')}`, 'work-person', 'decision-row', `data-owner="${owner}" data-id="${p.id}"`)).join('') || '<div class="empty small">Noch keine Teammitglieder zugewiesen.</div>'}</div>${members.length ? `<form id="team-member-form" class="strategy-form" data-owner="${owner}" data-id="${id}"><label for="staff-member">Mitarbeiter oder Teamleitung zuweisen<select id="staff-member">${options(members.map(p => [p.id, `${p.name} · ${LEVELS[p.rank]}`]), members[0].id)}</select></label>${formError}<button class="soft-button full" type="submit">Dem Team zuweisen</button></form>` : ''}` : ''}
+    ${e.rank !== 'employee' ? `${section('Dein Führungsauftrag')}<form id="manager-policy-form" class="strategy-form" data-owner="${owner}" data-id="${id}"><label for="manager-mode">Entscheidungsrecht<select id="manager-mode">${options([['review', 'Aufgaben verteilen · ich entscheide'], ['delegate', 'Standardfälle selbst entscheiden']], e.policy.mode)}</select></label>
+      ${owner === 'bank' ? `<label for="manager-loan">Einzelkredite maximal (€)<input id="manager-loan" type="number" min="0" max="10000000" value="${e.policy.loanLimit}" required></label><label for="manager-risk">Ausfallrisiko maximal (% p. a.)<input id="manager-risk" type="number" min="0.5" max="20" step="0.1" value="${+(e.policy.riskLimit * 100).toFixed(2)}" required></label><label for="manager-capital">Kapitalquote danach mindestens (%)<input id="manager-capital" type="number" min="14.5" max="50" step="0.5" value="${+(e.policy.minCapital * 100).toFixed(2)}" required></label>` : `<label for="manager-price">Angebotene Prämie (% des Basistarifs)<input id="manager-price" type="number" min="80" max="160" value="${Math.round(e.policy.price * 100)}" required></label><label for="manager-solvency">Solvenz danach mindestens (%)<input id="manager-solvency" type="number" min="125" max="500" value="${Math.round(e.policy.minSolvency * 100)}" required></label>`}
+      <label for="manager-budget">Gesamtbudget je Kampagne maximal (€)<input id="manager-budget" type="number" min="0" max="5000" value="${e.policy.marketingBudget}" required></label><label class="check-label"><input id="manager-repeat" type="checkbox" ${e.policy.repeatMarketing ? 'checked' : ''} ${!e.areas.includes('marketing') ? 'disabled' : ''}> Kampagnen durch das Marketingteam wiederholen lassen</label>
+      <label for="manager-investment">Investment je Auftrag maximal (€)<input id="manager-investment" type="number" min="0" max="10000000" value="${e.policy.investmentBudget}" required></label><label class="check-label"><input id="manager-repeat-investment" type="checkbox" ${e.policy.repeatInvestments ? 'checked' : ''} ${!e.areas.includes('investments') ? 'disabled' : ''}> Monatlich Nordbund-Anleihe über 10.000 € prüfen lassen</label>
+      ${owner === 'insurance' ? `<label for="manager-claim">Schaden je Prüfung oder Auszahlung maximal (€)<input id="manager-claim" type="number" min="0" max="10000000" value="${e.policy.claimLimit}" required></label><label for="manager-reinsurance">Rückversicherungsquote maximal (%)<input id="manager-reinsurance" type="number" min="0" max="90" value="${Math.round(e.policy.reinsuranceShare * 100)}" required></label><label class="check-label"><input id="manager-renew-reinsurance" type="checkbox" ${e.policy.renewReinsurance ? 'checked' : ''} ${!e.areas.includes('reinsurance') ? 'disabled' : ''}> Rückversicherung vor Ablauf erneuern lassen</label>` : ''}
+      <p class="sheet-note">Eine Führungskraft ersetzt keine Sachbearbeiter: Sie braucht zugeordnete Mitarbeiter. Oberhalb deiner Grenzen werden Fälle zu dir eskaliert. Du kannst einzelne Vorgänge jederzeit zur Chefsache machen.</p>${formError}<button class="primary-button" type="submit">Führungsauftrag speichern</button></form>` : ''}
+    ${section('Fortbilden und entwickeln')}${e.training ? `<p class="warning">${COURSES[e.training.courseId].name} · noch ${Math.ceil(e.training.remaining)} Spielstunden. Währenddessen ruhen eigene Aufgaben und die von dieser Führungskraft betreute Arbeit.</p>` : `<div class="strategy-list">${Object.entries(COURSES).map(([key, course]) => `<article class="strategy-detail"><h3>${course.name}</h3><p>${eur(course.cost)} · ${course.hours} Spielstunden · bis zu +${course.gain} ${SKILLS[key]}<br>Danach dauerhaft +${Math.round(course.raise * 100)} % Gehalt.</p>${button('Fortbildung beginnen', 'work-train', 'soft-button full', `data-owner="${owner}" data-id="${id}" data-course="${key}" ${e.skills[key] >= 100 || available(state, owner) < course.cost ? 'disabled' : ''}`)}</article>`).join('')}</div>`}
+    ${e.rank !== 'director' ? `<p class="sheet-note">Beförderung zur ${e.rank === 'employee' ? 'Teamleitung: mindestens 35 Führungspunkte, Gehalt +65 %' : 'Geschäftsleitung: mindestens 65 Führungspunkte, Gehalt +80 %'}. Drei neue Monatsgehälter müssen bereitliegen. Eine Beförderung beendet eigene Sachbearbeitung und setzt die Berichtslinie zurück auf dich.</p>${button('Diese Person befördern', 'work-promote', 'soft-button full', `data-owner="${owner}" data-id="${id}" ${e.training || e.skills.leadership < (e.rank === 'employee' ? 35 : 65) ? 'disabled' : ''}`)}` : ''}
+    ${button('Beschäftigung beenden', 'work-dismiss', 'soft-button full danger', `data-owner="${owner}" data-id="${id}"`)}${button('Zurück zur Organisation', 'workforce', 'text-button full', `data-owner="${owner}"`)}`);
+}
+function workTaskSheet(owner, id) {
+  const c = state.operations.companies[owner], task = c.tasks.find(t => t.id === id); if (!task) return workdeskSheet(owner);
+  const worker = c.staff.find(e => e.id === task.assignee);
+  const free = c.staff.filter(e => e.rank === 'employee' && e.parentId === null && !e.training && e.areas.includes(departmentFor(task)) && !c.tasks.some(t => t.status === 'working' && t.assignee === e.id));
+  const details = task.kind === 'campaign' ? `${task.budget} € Gesamtbudget · ${task.months} Monate · ${ { local: 'Lokal', search: 'Suchwerbung', broker: 'Makler' }[task.channel]} · ≈ ${numbers[1].format(campaignForecast(task.budget, task.channel, task.quality))} Anfragen erwartet` : task.kind === 'policy' || task.kind === 'renewal' ? `${LINES[task.line].name} · Schadenprofil ${pct(task.risk, 0)} des Durchschnitts` : ['loan', 'board_loan'].includes(task.kind) ? `${eur(task.amount)} · ${task.term} Monate · geschätztes Ausfallrisiko ${pct(task.risk)} p. a.` : `${eur(task.amount)} Kundeneinlage · Geld bleibt eine Verbindlichkeit der Bank`;
+  const claim = c.claims.find(claim => claim.id === task.claimId);
+  const extended = task.kind === 'prospect' ? 'Interessent kontaktieren und beraten. Ein gewonnener Kunde wird anschließend als eigener Vertragsvorgang weitergereicht.' : claim ? `${eur(claim.amount)} Nettoschaden bereits reserviert. ${task.kind === 'claim_pay' ? 'Die Prüfung ist abgeschlossen. Erst dieser Schritt überweist Geld; er ist kein neuer Schadenaufwand.' : 'Unterlagen prüfen und die gedeckte Summe feststellen. Die spätere Auszahlung ist ein separater Arbeitsbereich.'}` : task.kind === 'investment' ? 'Anlageauftrag mit echtem Kapitaleinsatz. Der Kauf wird erst nach dieser Entscheidung ausgeführt.' : task.kind === 'reinsurance' ? 'Rückversicherung für zwölf Monate verhandeln. Die laufende Prämie richtet sich nach dem versicherten Schadenrisiko.' : task.kind === 'support' ? esc(task.issue) : details;
+  openSheet(task.name, `<span class="eyebrow">${NAMES[owner]} · ${taskNames[task.kind]}</span><p class="sheet-note">${extended}</p>${worker ? `<p class="sheet-note">${esc(worker.name)} ${task.status === 'working' ? `bearbeitet den Vorgang · noch ${Math.ceil(task.remaining)} Spielstunden` : `hat den Vorgang vorbereitet · Fachqualität ${Math.round(task.quality)}/100`}.</p>` : ''}
+    ${task.status === 'working' ? `${button('Zur Chefsache machen und selbst bearbeiten', 'work-take', 'primary-button', `data-owner="${owner}" data-id="${id}"`)}<p class="sheet-note">Du greifst damit ausdrücklich in die Aufgabenverteilung deiner Führungskraft ein. Der Mitarbeiter wird wieder frei.</p>` : `<form id="work-task-form" class="strategy-form" data-owner="${owner}" data-id="${id}">
+      ${['policy', 'renewal'].includes(task.kind) ? `<label for="work-price">Angebotene Prämie (% des Basistarifs)<input id="work-price" type="number" min="80" max="160" value="${Math.round(task.price * 100)}" required></label><label for="work-deductible">Selbstbehalt<select id="work-deductible">${options([[0, 'Keiner'], [500, '500 € · Prämie 10 % günstiger']], 0)}</select></label>` : ''}
+      ${['loan', 'board_loan'].includes(task.kind) ? `<label class="check-label"><input id="work-secured" type="checkbox"> Zusätzliche Sicherheiten verlangen · Zins 0,4 Prozentpunkte günstiger</label>` : ''}
+      ${task.kind === 'account' ? `<label for="work-rate">Vereinbarter Einlagenzins (% p. a.)<input id="work-rate" type="number" min="0" max="8" step="0.01" value="${+(task.rate * 100).toFixed(2)}" required></label>` : ''}
+      ${task.kind === 'reinsurance' ? `<label for="work-cover">Rückversicherungsquote (%)<input id="work-cover" type="number" min="0" max="90" value="${Math.round(task.share * 100)}" required></label>` : ''}
+      ${task.kind === 'claim_review' ? '<label class="check-label"><input id="work-verify" type="checkbox" checked> Belege und Deckung prüfen. Gute Fachkenntnis verhindert überhöhte Freigaben.</label>' : ''}
+      <div class="panel" id="work-quote-preview"></div>${formError}<button class="primary-button" type="submit">${{ campaign: 'Kampagne jetzt starten und bezahlen', renewal: 'Vertrag zu diesen Konditionen verlängern', prospect: 'Kundenkontakt übernehmen', claim_review: 'Schaden prüfen und Auszahlung freigeben', claim_pay: 'Reservierten Schaden auszahlen', investment: 'Investment ausführen', reinsurance: 'Rückversicherungsvertrag abschließen', support: 'Kundenanliegen bearbeiten' }[task.kind] || 'Vertrag abschließen'}</button></form>
+      ${free.length ? `${section('Einen Mitarbeiter beauftragen')}<form id="work-assign-form" class="strategy-form" data-owner="${owner}" data-id="${id}"><label for="work-assignee">Freie Mitarbeiter ohne Teamleitung<select id="work-assignee">${options(free.map(e => [e.id, `${e.name} · ${Math.round(task.kind === 'campaign' ? e.skills.sales : e.skills.expertise)} Fachpunkte`]), free[0].id)}</select></label>${formError}<button class="soft-button full" type="submit">Zur Bearbeitung zuweisen</button></form>` : '<p class="sheet-note">Mitarbeiter mit Teamleitung erhalten ihre Aufträge über die Organisation. Freie Mitarbeiter ohne Teamleitung kannst du hier einzeln beauftragen.</p>'}
+      ${button(task.kind === 'campaign' ? 'Kampagnenplan verwerfen' : task.kind === 'renewal' ? 'Vertrag auslaufen lassen' : task.kind === 'claim_review' ? 'Unterlagen nachfordern' : task.kind === 'claim_pay' ? 'Auszahlung zurückstellen' : 'Anfrage ablehnen', 'work-reject', 'soft-button full danger', `data-owner="${owner}" data-id="${id}"`)}`}
+    ${button('Zurück zum Schreibtisch', 'workdesk', 'text-button full', `data-owner="${owner}"`)}`);
+  $('#sheet').dataset.workScreen = 'task'; $('#sheet').dataset.workOwner = owner; $('#sheet').dataset.workId = id; $('#sheet').dataset.workKey = task.status;
+  refreshWorkPreview();
+}
+function workValues() { return { ...($('#work-price') ? { price: +$('#work-price').value / 100, deductible: +$('#work-deductible').value } : {}), ...($('#work-secured') ? { secured: $('#work-secured').checked } : {}), ...($('#work-rate') ? { rate: +$('#work-rate').value / 100 } : {}), ...($('#work-cover') ? { share: +$('#work-cover').value / 100 } : {}), ...($('#work-verify') ? { verify: $('#work-verify').checked } : {}) }; }
+function refreshWorkPreview() {
+  const form = $('#work-task-form'); if (!form) return;
+  try {
+    const preview = taskPreview(state, form.dataset.owner, +form.dataset.id, workValues());
+    $('#work-quote-preview').innerHTML = `${preview.premium ? row('Jahresprämie', eur(preview.premium)) : ''}${preview.payment ? row('Tatsächliche Auszahlung', eur(preview.payment)) : ''}${preview.cost ? row('Kapitaleinsatz inkl. Kaufkosten', eur(preview.cost)) : ''}${preview.rate ? row('Vereinbarter Zins', pct(preview.rate, 2)) : ''}${preview.solvency ? row('Solvenz nach Abschluss', pct(preview.solvency, 0)) : ''}${preview.capitalRatio ? row('Kapitalquote nach Abschluss', pct(preview.capitalRatio)) : ''}${preview.blocked ? `<p class="sheet-note negative">${preview.blocked}</p>` : ''}`;
+  } catch (error) { $('#work-quote-preview').textContent = error.message; }
+}
+function marketingSheet(owner) {
+  const c = state.operations.companies[owner];
+  openSheet(`${NAMES[owner]} · Marketing`, `${workNav(owner)}<p class="sheet-note">Du legst Kanal, Zielgruppe, Gesamtbudget und Laufzeit selbst fest. Ein Auftrag kostet zunächst nichts. Erst beim Kampagnenstart wird das gesamte Budget einmal bezahlt; Kontakte treffen über die Laufzeit ein. Sie müssen anschließend einzeln zu Verträgen werden.</p>
+    <form id="campaign-form" class="strategy-form" data-owner="${owner}"><label for="campaign-channel">Kanal<select id="campaign-channel">${options([['local', 'Lokale Werbung · günstige Kontakte'], ['search', 'Suchwerbung'], ['broker', 'Maklernetzwerk · teurere Kontakte']], 'local')}</select></label>
+    <label for="campaign-budget">Gesamtbudget (€)<input id="campaign-budget" type="number" min="20" max="5000" step="1" value="${Math.max(20, Math.min(5000, state[owner].policy.marketing || 50))}" required></label>
+    <label for="campaign-months">Laufzeit<select id="campaign-months">${options([[1, '1 Monat'], [3, '3 Monate']], 1)}</select></label>
+    ${owner === 'insurance' ? `<label for="campaign-segment">Zielgruppe<select id="campaign-segment">${options([[-1, 'Gemischt'], ...LINES.map((line, i) => [i, line.name])], -1)}</select></label>` : ''}
+    <p class="sheet-note" id="campaign-forecast"></p>${formError}<button class="primary-button" type="submit">Kampagnenauftrag anlegen</button></form>
+    ${section('Deine Kampagnen')}<div class="strategy-list">${c.campaigns.length ? c.campaigns.map(campaign => `<article class="strategy-detail"><h3>${{ local: 'Lokale Werbung', search: 'Suchwerbung', broker: 'Maklernetzwerk' }[campaign.channel]}</h3><p>${eur(campaign.budget)} bereits bezahlt · ${Math.ceil(campaign.remaining / 24)} Spieltage verbleibend<br>≈ ${numbers[1].format(campaign.totalLeads)} Kontakte über die gesamte Laufzeit erwartet</p></article>`).join('') : '<p class="sheet-note">Keine Kampagne gestartet. Ohne deinen Start oder einen delegierten Marketingauftrag wird kein Werbebudget ausgegeben.</p>'}</div>`);
+  refreshCampaignForecast();
+}
+function refreshCampaignForecast() { if ($('#campaign-forecast')) $('#campaign-forecast').textContent = `Bei eigener Umsetzung ≈ ${numbers[1].format(campaignForecast(+$('#campaign-budget').value || 0, $('#campaign-channel').value))} Anfragen insgesamt erwartet. Fachkräfte mit guten Vertriebsfähigkeiten verbessern die Reichweite. Erwartungswert, keine Abschlussgarantie.`; }
+function workContractsSheet(owner) {
+  const c = state.operations.companies[owner], active = c.contracts.filter(t => t.status === 'active');
+  openSheet(`${NAMES[owner]} · Einzelverträge`, `${workNav(owner)}<p class="sheet-note">Bestehende Konditionen bleiben vertraglich gebunden. Versicherungsverträge kannst du einzeln zur Verlängerung auf deinen Schreibtisch holen. Bei großen älteren Spielständen bleibt ein Teil des bisherigen Bestands zusammengefasst; er wird nicht doppelt gezählt.</p>
+    <div class="panel">${row('Einzeln geführte aktive Verträge', num(active.length))}</div><div class="strategy-list">${active.slice(0, 60).map(contract => {
+      const loan = owner === 'bank' ? state.bank.loans.find(l => l.operationId === contract.id) : null;
+      return `<article class="strategy-detail"><h3>${esc(contract.name)}</h3><p>${contract.kind === 'policy' ? `${LINES[contract.line].name} · ${eur(contract.premium)}/Jahr · ${eur(contract.deductible)} Selbstbehalt<br>Verlängerung in ${Math.max(0, Math.ceil((contract.nextRenewal - state.hour) / 24))} Spieltagen` : `${contract.kind === 'account' ? 'Einlage' : 'Kredit'} · ${eur(loan?.amount ?? contract.amount)} · ${pct(contract.rate)} p. a.`}</p>${contract.kind === 'policy' ? button(c.tasks.some(t => t.contractId === contract.id) ? 'Verlängerung liegt auf dem Schreibtisch' : 'Verlängerung selbst bearbeiten', 'work-renew', 'soft-button full', `data-owner="${owner}" data-id="${contract.id}" ${c.tasks.some(t => t.contractId === contract.id) ? 'disabled' : ''}`) : ''}</article>`;
+    }).join('')}</div>${active.length > 60 ? `<p class="sheet-note">Die ersten 60 von ${num(active.length)} aktiven Verträgen werden angezeigt. Anstehende Verlängerungen aller Verträge erscheinen auf deinem Schreibtisch.</p>` : ''}`);
+}
+function workInvestmentsSheet(owner) {
+  const c = state.operations.companies[owner], pending = c.tasks.find(task => task.kind === 'investment');
+  openSheet(`${NAMES[owner]} · Investments`, `${workNav(owner)}<p class="sheet-note">Du kannst einen Investmentauftrag selbst ausführen, einem Mitarbeiter zuweisen oder durch eine Teamleitung freigeben lassen. Kapitaleinsatz und Puffer werden beim tatsächlichen Kauf geprüft.</p><div class="panel">${row('Frei verfügbares Kapital', eur(available(state, owner)))}</div>${pending ? button('Offenen Investmentauftrag bearbeiten', 'work-task', 'primary-button', `data-owner="${owner}" data-id="${pending.id}"`) : `<form id="work-investment-form" class="strategy-form" data-owner="${owner}"><label for="work-investment-offer">Anlage<select id="work-investment-offer">${options(quotes(state).map(q => [q.id, `${q.name} · ${q.type === 'bond' ? pct(q.yield) : eur(q.price)}`]), 'bund')}</select></label><label for="work-investment-face">Bei Anleihen: Nennwert (€)<input id="work-investment-face" type="number" min="10000" max="1000000000" step="10000" value="10000" required></label><p class="sheet-note">Immobilien und Projekte werden als ganzes Objekt gekauft. Ein angelegter Auftrag bewegt noch kein Geld.</p>${formError}<button class="primary-button" type="submit">Investmentauftrag anlegen</button></form>`}${portfolio(owner)}`);
+}
+function workReinsuranceSheet() {
+  const c = state.operations.companies.insurance, pending = c.tasks.find(task => task.kind === 'reinsurance');
+  openSheet('Versicherung · Rückversicherung', `${workNav('insurance')}<p class="sheet-note">Der Regler in der Versicherungsansicht ist dein Angebotsentwurf. Erst ein abgeschlossener Vertrag schützt tatsächlich vor neuen Schäden. Die Deckung endet nach zwölf Monaten; ein neues Angebot liegt einen Monat vorher auf dem Schreibtisch. Eine beauftragte Führungskraft kann die Erneuerung durch ihr Team erledigen lassen.</p><div class="panel">${row('Aktuell vertraglich gedeckt', pct(reinsuranceCover(state), 0))}${row('Laufende Jahresprämie erwartet', eur(insuranceStats(state).reinsurance))}${row('Vertragsende', c.reinsurance ? dateLabel(c.reinsurance.expires) : 'Kein Vertrag abgeschlossen')}</div>${pending ? button('Offenen Rückversicherungsauftrag bearbeiten', 'work-task', 'primary-button', 'data-owner="insurance" data-id="' + pending.id + '"') : `<form id="work-reinsurance-form" class="strategy-form" data-owner="insurance"><label for="work-reinsurance-share">Gewünschte Quote (%)<input id="work-reinsurance-share" type="number" min="0" max="90" value="${Math.round(state.insurance.policy.reinsurance * 100)}" required></label>${formError}<button class="primary-button" type="submit">Rückversicherung verhandeln lassen</button></form>`}`);
 }
 const options = (entries, value) => entries.map(([id, text]) => `<option value="${esc(id)}" ${String(value) === String(id) ? 'selected' : ''}>${esc(text)}</option>`).join('');
 const formError = '<p class="form-error" role="alert"></p>';
@@ -490,7 +603,7 @@ function privateSheet() {
 }
 function teamSheet() {
   const policy = state.management.policy;
-  openSheet('Dein Führungsteam', `<p class="sheet-note">Je ein Vorstand pro Fachgebiet. Gehälter zahlt die Holding; zur Einstellung müssen drei Monatsgehälter bereitliegen. Erfahrung wächst monatlich und verbessert die Fachkenntnis.</p>
+  openSheet('Konzernvorstand & Personal', `<div class="quick-actions">${['bank', 'insurance'].filter(owner => state.entities[owner].founded && !state.entities[owner].closed).map(owner => button(`${NAMES[owner]} · eigene Organisation`, 'workforce', 'soft-button', `data-owner="${owner}"`)).join('')}</div><p class="sheet-note">Hier sitzt der bisherige Konzernvorstand, bezahlt von der Holding. Kredit- und Risikovorstand beraten das Bankgeschäft, der Finanzvorstand die Holding. Bank und Versicherung haben zusätzlich eigene Mitarbeiter, Teamleitungen und Geschäftsleitungen mit eigenen Gehältern und Aufträgen.</p>
     <div class="panel">${row('Teamgehälter / Monat', eur(payroll(state)))}${row('Holdingkasse', eur(state.entities.holding.cash))}${row('Offene Gehälter', eur(state.management.arrears), state.management.arrears > 1 ? 'negative' : '')}</div>
     ${Object.entries(ROLES).map(([role, label]) => `${section(label)}<div class="strategy-list">${EXECUTIVES.filter(e => e.role === role).map(person => {
       const hire = state.management.team.find(h => h.id === person.id);
@@ -560,7 +673,7 @@ function fundingSheet() {
 function commitStrategy(change, next) {
   moveTime(); change(); save(); render(); next();
 }
-function errorText(error) { const field = $('#sheet .form-error'); if (field) { field.textContent = error.message; field.scrollIntoView({ block: 'nearest' }); } else toast(error.message); }
+function errorText(error) { const field = document.activeElement?.closest('form')?.querySelector('.form-error') || $('#sheet .form-error'); if (field) { field.textContent = error.message; field.scrollIntoView({ block: 'nearest' }); } else toast(error.message); }
 
 document.addEventListener('click', event => {
   const el = event.target.closest('[data-action]'); if (!el || el.disabled) return;
@@ -584,6 +697,21 @@ document.addEventListener('click', event => {
     else if (action === 'sell') { moveTime(); const proceeds = sellAsset(state, owner, +id); save(); $('#sheet').close(); render(); toast(`Verkauft · ${eur(proceeds)}`); }
     else if (action === 'settings') settingsSheet();
     else if (action === 'private') privateSheet();
+    else if (action === 'workdesk') workdeskSheet(owner);
+    else if (action === 'workforce') workforceSheet(owner);
+    else if (action === 'work-contracts') workContractsSheet(owner);
+    else if (action === 'work-marketing') marketingSheet(owner);
+    else if (action === 'work-investments') workInvestmentsSheet(owner);
+    else if (action === 'work-reinsurance') workReinsuranceSheet();
+    else if (action === 'work-person') employeeSheet(owner, +id);
+    else if (action === 'work-task') workTaskSheet(owner, +id);
+    else if (action === 'work-hire') commitStrategy(() => hireEmployee(state, owner, +id), () => workforceSheet(owner));
+    else if (action === 'work-dismiss') commitStrategy(() => dismissEmployee(state, owner, +id), () => workforceSheet(owner));
+    else if (action === 'work-promote') commitStrategy(() => promoteEmployee(state, owner, +id), () => employeeSheet(owner, +id));
+    else if (action === 'work-train') commitStrategy(() => trainEmployee(state, owner, +id, el.dataset.course), () => employeeSheet(owner, +id));
+    else if (action === 'work-take') commitStrategy(() => takeTask(state, owner, +id), () => workTaskSheet(owner, +id));
+    else if (action === 'work-reject') commitStrategy(() => decideTask(state, owner, +id, 'reject'), () => workdeskSheet(owner));
+    else if (action === 'work-renew') { let taskId; commitStrategy(() => { taskId = requestRenewal(state, owner, +id); }, () => workTaskSheet(owner, taskId)); }
     else if (action === 'team') teamSheet();
     else if (action === 'funding') fundingSheet();
     else if (action === 'board') boardSheet();
@@ -637,6 +765,8 @@ function updateTransfer() {
 }
 document.addEventListener('input', event => {
   const el = event.target;
+  if (['work-price', 'work-deductible', 'work-rate', 'work-secured', 'work-cover', 'work-verify'].includes(el.id)) refreshWorkPreview();
+  if (['campaign-budget', 'campaign-channel'].includes(el.id)) refreshCampaignForecast();
   if (el.dataset.policy) {
     try {
       const value = +el.value;
@@ -654,6 +784,8 @@ document.addEventListener('input', event => {
 document.addEventListener('change', async event => {
   const el = event.target;
   try {
+    if (['work-price', 'work-deductible', 'work-rate', 'work-secured', 'work-cover', 'work-verify'].includes(el.id)) refreshWorkPreview();
+    if (['campaign-budget', 'campaign-channel'].includes(el.id)) refreshCampaignForecast();
     if (el.dataset.policy) { moveTime(); setPolicy(state, el.dataset.owner, el.dataset.policy, +el.value); queuePolicySave(); liveRenderer.request({ immediate: true }); }
     else if (el.id === 'transfer-from') transferSheet(el.value, $('#transfer-to').value);
     else if (el.id === 'transfer-to') transferSheet($('#transfer-from').value, el.value);
@@ -666,9 +798,46 @@ document.addEventListener('change', async event => {
   } catch (e) { toast(e.message); }
 });
 document.addEventListener('submit', event => {
-  if (!['buy-form', 'transfer-form', 'life-form', 'delegation-form', 'product-form', 'funding-form'].includes(event.target.id)) return;
+  if (!['buy-form', 'transfer-form', 'life-form', 'delegation-form', 'product-form', 'funding-form', 'work-task-form', 'work-assign-form', 'campaign-form', 'supervisor-form', 'manager-policy-form', 'work-areas-form', 'team-member-form', 'work-investment-form', 'work-reinsurance-form'].includes(event.target.id)) return;
   event.preventDefault();
   try {
+    const owner = event.target.dataset.owner, id = +event.target.dataset.id;
+    if (event.target.id === 'work-areas-form') {
+      const areas = [...event.target.querySelectorAll('[name="work-area"]:checked')].map(input => input.value), name = $('#staff-team-name')?.value || '';
+      commitStrategy(() => setWorkAreas(state, owner, id, areas, name), () => employeeSheet(owner, id)); return;
+    }
+    if (event.target.id === 'team-member-form') {
+      const memberId = +$('#staff-member').value; commitStrategy(() => setSupervisor(state, owner, memberId, id), () => employeeSheet(owner, id)); return;
+    }
+    if (event.target.id === 'work-investment-form') {
+      const offerId = $('#work-investment-offer').value, face = +$('#work-investment-face').value;
+      let taskId; commitStrategy(() => { taskId = planInvestment(state, owner, offerId, face); }, () => workTaskSheet(owner, taskId)); return;
+    }
+    if (event.target.id === 'work-reinsurance-form') {
+      const share = +$('#work-reinsurance-share').value / 100;
+      let taskId; commitStrategy(() => { taskId = planReinsurance(state, owner, share); }, () => workTaskSheet(owner, taskId)); return;
+    }
+    if (event.target.id === 'work-task-form') {
+      const values = workValues(); commitStrategy(() => decideTask(state, owner, id, 'approve', values), () => workdeskSheet(owner)); return;
+    }
+    if (event.target.id === 'work-assign-form') {
+      const staffId = +$('#work-assignee').value; commitStrategy(() => assignTask(state, owner, id, staffId), () => workTaskSheet(owner, id)); return;
+    }
+    if (event.target.id === 'campaign-form') {
+      const fields = { channel: $('#campaign-channel').value, budget: +$('#campaign-budget').value, months: +$('#campaign-months').value, segment: $('#campaign-segment') ? +$('#campaign-segment').value : -1 };
+      let taskId; commitStrategy(() => { taskId = planCampaign(state, owner, fields); }, () => workTaskSheet(owner, taskId)); return;
+    }
+    if (event.target.id === 'supervisor-form') {
+      const parentId = $('#staff-supervisor').value === '' ? null : +$('#staff-supervisor').value;
+      commitStrategy(() => setSupervisor(state, owner, id, parentId), () => employeeSheet(owner, id)); return;
+    }
+    if (event.target.id === 'manager-policy-form') {
+      const fields = { mode: $('#manager-mode').value, marketingBudget: +$('#manager-budget').value, repeatMarketing: $('#manager-repeat').checked, investmentBudget: +$('#manager-investment').value, repeatInvestments: $('#manager-repeat-investment').checked };
+      if ($('#manager-loan')) Object.assign(fields, { loanLimit: +$('#manager-loan').value, riskLimit: +$('#manager-risk').value / 100, minCapital: +$('#manager-capital').value / 100 });
+      if ($('#manager-price')) Object.assign(fields, { price: +$('#manager-price').value / 100, minSolvency: +$('#manager-solvency').value / 100 });
+      if ($('#manager-claim')) Object.assign(fields, { claimLimit: +$('#manager-claim').value, reinsuranceShare: +$('#manager-reinsurance').value / 100, renewReinsurance: $('#manager-renew-reinsurance').checked });
+      commitStrategy(() => setManagerPolicy(state, owner, id, fields), () => employeeSheet(owner, id)); return;
+    }
     if (event.target.id === 'life-form') {
       const salary = $('#life-salary') ? +$('#life-salary').value : 0;
       if (!Number.isFinite(salary) || salary < 0 || salary > 10000) throw new Error('Holdinggehalt zwischen 0 und 10.000 € wählen.');
@@ -722,9 +891,20 @@ function liveUpdate() {
   if (document.hidden) return;
   const oldHour = state.hour;
   catchUp(state);
-  if (state.hour !== oldHour) liveRenderer.request();
+  if (state.hour !== oldHour) { liveRenderer.request(); refreshOperationsSheet(); }
   const track = $('.time-track i'); if (track && !liveRenderer.busy()) track.style.width = `${(state.hour % 720 + state.remainder / HOUR_MS) / 720 * 100}%`;
   if (Date.now() - lastSave > 10000 && !liveRenderer.busy()) { save(); lastSave = Date.now(); }
+}
+function refreshOperationsSheet() {
+  const sheet = $('#sheet');
+  if (!sheet.open || !sheet.dataset.workScreen || liveRenderer.busy() || $('#sheet form')?.contains(document.activeElement)) return;
+  const owner = sheet.dataset.workOwner, c = state.operations.companies[owner];
+  const key = sheet.dataset.workScreen === 'desk' ? c.tasks.map(t => `${t.id}:${t.status}`).join('|') : c.tasks.find(t => t.id === +sheet.dataset.workId)?.status || 'done';
+  if (key !== sheet.dataset.workKey) {
+    const scroll = sheet.scrollTop;
+    if (sheet.dataset.workScreen === 'desk') workdeskSheet(owner); else workTaskSheet(owner, +sheet.dataset.workId);
+    sheet.scrollTop = scroll;
+  }
 }
 let lastSave = Date.now();
 document.addEventListener('visibilitychange', () => {

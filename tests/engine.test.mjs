@@ -138,7 +138,7 @@ test('founding and capitalizing a small bank conserves money after formation fee
   transfer(s, 'private', 'holding', 20000); advanceHours(s, 1);
   near(s.entities.holding.cash, 20000); // An empty holding has no operating overhead.
   const before = wealth(s); foundCompany(s, 'bank'); near(wealth(s), before);
-  near(equity(s, 'bank'), 20000); assert.equal(s.bank.clients, 18);
+  near(equity(s, 'bank'), 20000); assert.equal(s.bank.clients, 0);
   assert.throws(() => foundCompany(s, 'bank')); validateSave(s);
 });
 test('small insurance starts with adequate capital and operates over time', () => {
@@ -150,6 +150,6 @@ test('old saves migrate without deleting progress or adding job income', () => {
   const s = createGame(0); s.version = 1; delete s.jobIncome;
   for (const e of Object.values(s.entities)) delete e.founded;
   const migrated = validateSave(s);
-  assert.equal(migrated.version, 3); assert.equal(migrated.jobIncome, 0); near(wealth(migrated), 6000000);
+  assert.equal(migrated.version, 4); assert.equal(migrated.jobIncome, 0); near(wealth(migrated), 6000000);
   assert.ok(Object.values(migrated.entities).every(e => e.founded));
 });

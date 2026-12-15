@@ -4,6 +4,13 @@ import { createGame, foundCompany, transfer, insuranceStats, bankStats, advanceH
 function start(id) {
   const s = createGame(0); foundCompany(s, 'holding');
   transfer(s, 'private', 'holding', id === 'bank' ? 20000 : 10000); foundCompany(s, id);
+  // Regression fixture for the legacy aggregate demand model; new companies use manual operations.
+  s.operations.companies[id].manual = false; s.operations.companies[id].contracts = []; s.operations.companies[id].tasks = [];
+  if (id === 'insurance') s.insurance.clients = [12, 8, 1];
+  else {
+    s.bank.clients = 18; s.bank.deposits = 90000; s.entities.bank.cash = 40000;
+    s.bank.loans = [{ amount: 70000, rate: .068, pd: .022, weight: .75, remaining: 60 * 720, vintage: -1 }];
+  }
   return s;
 }
 test('a small insurance campaign acquires meaningful business with diminishing returns', () => {
