@@ -36,7 +36,7 @@ Regler wirken bereits beim Ziehen auf die Kennzahlen. Marketing ist in 1-€-Sch
 
 ## Dein Leben und deine Bank führen
 
-Auf **Vermögen → Dein Weg** oder über die Privatkarte öffnet sich **Dein Leben**. Du wählst ein persönliches Ziel, Vollzeitjob (2.400 €/Monat), Teilzeit (1.200 €) oder Jobausstieg und einen Lebensstandard von 1.500, 2.400 oder 4.000 €/Monat. Ein Holdinggehalt bis 10.000 €/Monat wird nur aus vorhandener Holdingkasse gezahlt. Der Jobwechsel ist jederzeit möglich.
+Auf **Vermögen → Dein Weg** oder über die Privatkarte öffnet sich **Dein Leben**. Du wählst ein persönliches Ziel, Vollzeitjob (anfangs 2.400 €/Monat), Teilzeit (halbes aktuelles Vollzeitgehalt) oder Jobausstieg und einen Lebensstandard von 1.500, 2.400 oder 4.000 €/Monat. Ein Holdinggehalt bis 10.000 €/Monat wird nur aus vorhandener Holdingkasse gezahlt. Unter **Beruf & Gehalt** entwickelst du deine persönliche Karriere.
 
 Das persönliche Zuhause kostet zu Beginn 120.000 € plus 2,5 % Kaufkosten; der Preis folgt dem Immobilienmarkt. Es zählt als eigene Immobilie zum Privatvermögen, liefert keine Miete und erhöht die Lebenshaltung um 250 €/Monat. Es kann über das Privatportfolio wieder verkauft werden. Finanzielle Unabhängigkeit erfordert sechs abgeschlossene Monate in Folge, in denen tatsächlich erhaltene Anlagen- und Holdingeinkünfte nach gebuchter Steuer die Lebenshaltung decken, sechs Monate private Liquiditätsreserve und keinen Job. Verkäufe und Jobeinkommen zählen nicht als unabhängiges Einkommen. Frühere Erfolge bleiben in deiner Geschichte stehen, auch wenn sich deine aktuelle Lage ändert.
 
@@ -77,6 +77,18 @@ Unter **Bank / Versicherung → Personal** zeigt jede Bewerbung die bisherige Be
 Für sämtliche Arbeitsbereiche sowie Fachwissen, Vertrieb und Führung siehst du zunächst Einschätzungen als Spannen auf einer Skala von 0 bis 100. Passende Berufserfahrung verkleinert die anfängliche Unsicherheit. Ab der Einstellung verengen sich die Spannen über genau zwölf Spielmonate bis zum tatsächlichen aktuellen Wert. Fortbildungen und Lernen im Betrieb entwickeln die Fähigkeiten weiterhin. Die erste Einschätzung bleibt beim Öffnen, Einstellen, Umverteilen und Neuladen stabil; auch Offline-Zeit zählt zum Kennenlernen.
 
 Bestehende Spielstände werden auf Schema 6 migriert. Mitarbeiter, echte Fähigkeiten, Gehälter, Verträge und Aufträge bleiben erhalten. Die frühere Beschäftigungsdauer wird aus den gespeicherten Erfahrungsmonaten abgeleitet; fehlende frühere Berufsverläufe werden einmalig ergänzt.
+
+## Deine persönliche Karriere (v1.8)
+
+Unter **Dein Leben → Beruf & Gehalt** siehst du deinen externen Arbeitgeber, dein Jobeinkommen vor Spielsteuer, Berufserfahrung und persönliche Fähigkeiten in Fachwissen, Kommunikation und Führung. Diese Fähigkeiten gehören dir selbst. Jede in Vollzeit gearbeitete Spielmonat bringt einen Monat Erfahrung und 0,5 Punkte in der zur Stelle passenden Fähigkeit; Teilzeit jeweils die Hälfte. Ohne Job wächst die Berufserfahrung nicht.
+
+Sechs jederzeit einsehbare Stellen führen von der Sachbearbeitung (2.400 €) über Kundenberatung (3.000 €), Finanzanalyse (3.600 €) und Seniorberatung (4.800 €) bis zur Teamleitung (6.200 €) und Bereichsleitung (8.000 € monatliches Vollzeit-Einstiegsgehalt). Jede Stelle zeigt ihre Voraussetzungen und die noch fehlenden Fähigkeiten oder Erfahrungsmonate. Ein Wechsel wirkt sofort und setzt das Vollzeitgehalt auf das ausgewiesene Einstiegsgehalt, auch bei einem Wechsel in eine geringer bezahlte Stelle. Teilzeit bleibt Teilzeit; beim Wiedereinstieg ohne Job beginnst du in Vollzeit.
+
+Vier persönliche Fortbildungen kosten einmalig 700 bis 4.500 € aus deiner Privatkasse. Sie verbessern Fachwissen, Kommunikation oder Führung; das Managementprogramm entwickelt mehrere Fähigkeiten. Du kannst einen Kurs gleichzeitig absolvieren und bis zu 100 Punkten wiederholen. Kurse laufen bei vollem Jobeinkommen über 540 bis 1.440 Spielstunden. Teilzeit beschleunigt das Lernen auf das 1,5-Fache, ein Jobausstieg auf das Doppelte. Ein laufender Kurs passt sein Tempo beim Arbeitszeitwechsel an. Kosten werden beim Start gebucht, Fähigkeiten erst beim Abschluss. Fortschritt funktioniert online und offline gleich und hält bei Spielpause an.
+
+Nach drei gearbeiteten Monaten in deiner Stelle kannst du erstmals Gehalt verhandeln, danach frühestens alle sechs Spielmonate. Weitere Fähigkeiten im Schwerpunkt und mehr Berufserfahrung bestimmen den konkret angezeigten Gehaltsschritt, bis zu 25 % über dem Einstiegsgehalt. Ein Jobwechsel beginnt eine neue dreimonatige Einarbeitung. Beim Wechsel zwischen Vollzeit, Teilzeit und Jobausstieg bleibt dein erreichtes Vollzeitgehalt erhalten. Das tatsächliche Jobeinkommen fließt stundenweise in deine private Kasse, wird im Monatsabschluss besteuert und zählt weiterhin nicht zur finanziellen Unabhängigkeit.
+
+Erste Fortbildung, erster Stellenwechsel und erste Gehaltserhöhung erscheinen in deiner Geschichte. Bestehende Spielstände werden auf Schema 7 übernommen: Kassen, bisheriges Jobeinkommen, Holdinggehalt, Unternehmen und Historie bleiben erhalten. Die persönliche Entwicklung beginnt mit Grundfähigkeiten und ohne rückwirkend zugeschriebene Erfahrung oder laufende Verpflichtungen.
 
 ## Tempo
 

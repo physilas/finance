@@ -1,6 +1,6 @@
 const PREFIX = `kapital-${self.registration.scope}-`;
-const CACHE = PREFIX + 'v12';
-const FILES = ['./', './index.html', './style.css', './app.js', './engine.js', './operations.js', './ui.js', './manifest.webmanifest', './icons/icon.svg', './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png'];
+const CACHE = PREFIX + 'v13';
+const FILES = ['./', './index.html', './style.css', './app.js', './engine.js', './personal.js', './operations.js', './ui.js', './manifest.webmanifest', './icons/icon.svg', './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png'];
 self.addEventListener('install', event => {
   // Bypass the HTTP cache too, so a new worker never installs stale app files.
   const requests = FILES.map(file => new Request(new URL(file, self.registration.scope), { cache: 'reload' }));

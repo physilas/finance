@@ -1,7 +1,9 @@
 // Fictional economic model. Monetary values are EUR; rates are annual decimals.
 import * as Work from './operations.js';
+import * as Personal from './personal.js';
+export { PERSONAL_SKILLS, PERSONAL_JOBS, PERSONAL_COURSES, personalStats, jobOpportunities, personalCoursePreview } from './personal.js';
 export { DEPARTMENTS, LEVELS, SKILLS, CAREER_SECTORS, COURSES, workAreas, assessEmployee, departmentFor, managerCapacity, reportingChain, officePayroll, campaignForecast, reinsuranceCover, effectivePremium } from './operations.js';
-export const VERSION = 6;
+export const VERSION = 7;
 export const HOUR_MS = 5000; // 720 game hours = one real hour.
 export const MAX_OFFLINE_MS = 7 * 86400000;
 export const OWNERS = ['private', 'holding', 'bank', 'insurance'];
@@ -26,7 +28,7 @@ function poisson(s, lambda) {
 }
 const entity = (cash, founded = true) => ({ cash, founded, assets: [], debt: 0, closed: false, taxLoss: 0, totalProfit: 0 });
 const blankReport = () => Object.fromEntries(OWNERS.map(id => [id, { income: 0, interest: 0, costs: 0, losses: 0, tax: 0, investment: 0, profit: 0 }]));
-const careerState = jobIncome => ({ goal: 'home', lifestyle: 0, job: jobIncome === 0 ? 'independent' : 'full', jobEarned: 0, dividends: 0, incomeHistory: [], milestones: [] });
+const careerState = jobIncome => ({ goal: 'home', lifestyle: 0, job: jobIncome === 0 ? 'independent' : jobIncome === 1200 ? 'part' : 'full', jobEarned: 0, dividends: 0, incomeHistory: [], milestones: [], development: Personal.personalState(jobIncome, jobIncome === 0 ? 'independent' : jobIncome === 1200 ? 'part' : 'full') });
 const managementState = () => ({ team: [], arrears: 0, policy: { autoCredit: false, maxLoan: 10000, maxPd: .035, minCapital: .18, minLiquidity: 1.2, autoDividend: false } });
 const boardState = () => ({ applications: [], decisions: [], relationships: Object.fromEntries(BORROWERS.map(b => [b.id, 0])), rivals: [{ id: 'direkt', won: 0, rate: .066 }, { id: 'hanse', won: 0, rate: .079 }], product: null });
 const distributionState = () => Object.fromEntries(['bank', 'insurance', 'holding'].map(id => [id, { enabled: false, everyMonths: 1, mode: 'profit', value: 50, minCash: 0, minCapital: .18, minLiquidity: 1.2, minSolvency: 1.75, elapsed: 0, periodProfit: 0, lastPaid: 0, lastMonth: 0 }]));
@@ -297,12 +299,15 @@ export function setLife(s, key, value) {
   if (key === 'goal' && Object.hasOwn(LIFE_GOALS, value)) s.career.goal = value;
   else if (key === 'lifestyle' && Number.isInteger(value) && LIFESTYLES[value]) s.career.lifestyle = value;
   else if (key === 'job' && ['full', 'part', 'independent'].includes(value)) {
-    s.career.job = value; s.jobIncome = { full: 2400, part: 1200, independent: 0 }[value];
+    s.career.job = value; Personal.syncJobIncome(s);
     log(s, value === 'independent' ? 'Du hast den Job aufgegeben. Dein Privatleben trägt jetzt deine Finanzgruppe.' : `Dein Job bringt jetzt ${s.jobIncome.toLocaleString('de-DE')} €/Monat.`);
   } else if (key === 'salary' && Number.isFinite(value) && value >= 0 && value <= 10000 && s.entities.holding.founded) s.salary = value;
   else throw new Error('Lebensplanung prüfen.');
   updateMilestones(s);
 }
+export function changePersonalJob(s, id) { Personal.changePersonalJob(s, id, log); updateMilestones(s); }
+export function startPersonalCourse(s, id) { Personal.startPersonalCourse(s, id, spend, log); }
+export function negotiatePersonalSalary(s) { Personal.negotiatePersonalSalary(s, log); updateMilestones(s); }
 export function buyHome(s) {
   if (careerStats(s).ownsHome) throw new Error('Du besitzt bereits ein Zuhause.');
   if (s.entities.private.assets.length >= 100) throw new Error('Maximal 100 Positionen im Privatportfolio.');
@@ -501,8 +506,9 @@ function strategyHour(s) {
 }
 function updateMilestones(s) {
   const stats = careerStats(s);
-  const reached = { founder: s.entities.holding.founded, banker: s.entities.bank.founded, team: s.management.team.length > 0, runway: stats.runway >= 6, independent: s.jobIncome === 0, home: stats.ownsHome, freedom: stats.freedom };
-  const labels = { founder: 'Deine eigene Holding', banker: 'Deine eigene Bank', team: 'Ein eigenes Führungsteam', runway: 'Sechs Monate private Sicherheit', independent: 'Dein Jobausstieg', home: 'Dein eigenes Zuhause', freedom: 'Finanzielle Unabhängigkeit: sechs gedeckte Monate und sechs Monate Reserve' };
+  const d = s.career.development;
+  const reached = { founder: s.entities.holding.founded, banker: s.entities.bank.founded, team: s.management.team.length > 0, runway: stats.runway >= 6, independent: s.jobIncome === 0, home: stats.ownsHome, freedom: stats.freedom, qualification: d.completed > 0, jobChange: d.changes > 0, payRise: d.raises > 0 };
+  const labels = { founder: 'Deine eigene Holding', banker: 'Deine eigene Bank', team: 'Ein eigenes Führungsteam', runway: 'Sechs Monate private Sicherheit', independent: 'Dein Jobausstieg', home: 'Dein eigenes Zuhause', freedom: 'Finanzielle Unabhängigkeit: sechs gedeckte Monate und sechs Monate Reserve', qualification: 'Deine erste persönliche Fortbildung', jobChange: 'Dein erster Karriereschritt', payRise: 'Deine erste Gehaltserhöhung' };
   for (const [key, completed] of Object.entries(reached)) if (completed && !s.career.milestones.includes(key)) { s.career.milestones.push(key); log(s, `Lebensziel erreicht: ${labels[key]}.`, 'good'); }
 }
 function strategyMonth(s) {
@@ -790,6 +796,9 @@ export function advanceHours(s, hours) {
     if (s.entities.holding.founded && (s.entities.bank.founded || s.entities.insurance.founded || s.entities.holding.assets.length)) spend(s, 'holding', 'costs', Math.min(Math.max(0, s.entities.holding.cash), overhead / 720));
     receive(s, 'private', 'income', s.jobIncome / 720);
     s.career.jobEarned += s.jobIncome / 720;
+    const completed = s.career.development.completed;
+    Personal.personalHour(s, log);
+    if (s.career.development.completed !== completed) updateMilestones(s);
     const salary = Math.max(0, Math.min(s.salary / 720, s.entities.holding.cash));
     spend(s, 'holding', 'costs', salary);
     receive(s, 'private', 'income', salary);
@@ -856,7 +865,7 @@ export function stressTest(s, severity = 1) {
   return { delta: wealth(t) - before, capital: Object.fromEntries(OWNERS.map(id => [id, equity(t, id)])), bank: bankStats(t), insurance: insuranceStats(t) };
 }
 export function validateSave(input) {
-  if (typeof input !== 'object' || !input || ![1, 2, 3, 4, 5, VERSION].includes(input.version)) throw new Error('Unbekannter Spielstand.');
+  if (typeof input !== 'object' || !input || ![1, 2, 3, 4, 5, 6, VERSION].includes(input.version)) throw new Error('Unbekannter Spielstand.');
   const s = structuredClone(input);
   if (s.version === 1) {
     s.version = 2; s.jobIncome = 0;
@@ -869,10 +878,14 @@ export function validateSave(input) {
   }
   if (s.version === 3) { s.version = 4; s.operations = Work.createOperations(s.seed); }
   if (s.version === 4) { s.version = 5; s.distributions = distributionState(); }
-  if (s.version === 5) { s.version = VERSION; Work.migrateOperations(s); }
+  if (s.version === 5) { s.version = 6; Work.migrateOperations(s); }
+  if (s.version === 6) {
+    if (!s.career || !['full', 'part', 'independent'].includes(s.career.job)) throw new Error('Spielstand ist beschädigt.');
+    s.career.development = Personal.personalState(s.jobIncome, s.career.job); s.version = VERSION;
+  }
   const number = (v, min = -1e15, max = 1e15) => typeof v === 'number' && Number.isFinite(v) && v >= min && v <= max;
   const fail = () => { throw new Error('Spielstand ist beschädigt.'); };
-  if (!number(s.hour, 0, 1e9) || !Number.isInteger(s.hour) || !number(s.seed, 0, 2 ** 32) || !number(s.serial, 1, 1e9) || !number(s.lastSeen, 0, 1e15) || ![1, 4, 12, 60].includes(s.speed) || typeof s.paused !== 'boolean' || !number(s.remainder, 0, HOUR_MS) || !number(s.salary, 0, 10000) || !number(s.jobIncome, 0, 10000)) fail();
+  if (!number(s.hour, 0, 1e9) || !Number.isInteger(s.hour) || !number(s.seed, 0, 2 ** 32) || !number(s.serial, 1, 1e9) || !number(s.lastSeen, 0, 1e15) || ![1, 4, 12, 60].includes(s.speed) || typeof s.paused !== 'boolean' || !number(s.remainder, 0, HOUR_MS) || !number(s.salary, 0, 10000) || !number(s.jobIncome, 0, 20000)) fail();
   for (const [k, bounds] of Object.entries({ rate: [.001, .14], inflation: [-.005, .11], growth: [-.055, .065], property: [.3, 6], stress: [0, 1] })) if (!number(s.macro?.[k], ...bounds)) fail();
   const ids = new Set();
   for (const id of OWNERS) {
@@ -896,7 +909,10 @@ export function validateSave(input) {
     ids.add(id);
   };
   const c = s.career, management = s.management, board = s.board;
-  if (!c || !Object.hasOwn(LIFE_GOALS, c.goal) || !Number.isInteger(c.lifestyle) || !LIFESTYLES[c.lifestyle] || !['full', 'part', 'independent'].includes(c.job) || !number(c.jobEarned, 0) || !number(c.dividends, 0) || !Array.isArray(c.incomeHistory) || c.incomeHistory.length > 6 || !c.incomeHistory.every(m => number(m.month, 0, s.hour / 720) && number(m.income, 0) && number(m.expenses, 1)) || !Array.isArray(c.milestones) || c.milestones.length > 7 || new Set(c.milestones).size !== c.milestones.length || !c.milestones.every(x => ['founder', 'banker', 'team', 'runway', 'independent', 'home', 'freedom'].includes(x))) fail();
+  if (!c || !Object.hasOwn(LIFE_GOALS, c.goal) || !Number.isInteger(c.lifestyle) || !LIFESTYLES[c.lifestyle] || !['full', 'part', 'independent'].includes(c.job) || !number(c.jobEarned, 0) || !number(c.dividends, 0) || !Array.isArray(c.incomeHistory) || c.incomeHistory.length > 6 || !c.incomeHistory.every(m => number(m.month, 0, s.hour / 720) && number(m.income, 0) && number(m.expenses, 1)) || !Array.isArray(c.milestones) || c.milestones.length > 10 || new Set(c.milestones).size !== c.milestones.length || !c.milestones.every(x => ['founder', 'banker', 'team', 'runway', 'independent', 'home', 'freedom', 'qualification', 'jobChange', 'payRise'].includes(x))) fail();
+  const d = c.development;
+  if (!d || !Object.hasOwn(Personal.PERSONAL_JOBS, d.role) || !number(d.salary, 0, 20000) || !Object.keys(Personal.PERSONAL_SKILLS).every(key => number(d.skills?.[key], 0, 100)) || !['experience', 'tenure', 'nextNegotiation', 'completed', 'changes', 'raises'].every(key => Number.isInteger(d[key]) && number(d[key], 0, key === 'experience' ? s.hour * 2 : key === 'nextNegotiation' ? s.hour + 4320 : s.hour)) || Math.abs(s.jobIncome - d.salary * Personal.workFactor(c.job)) > 1e-8) fail();
+  if (d.training !== null && (!Object.hasOwn(Personal.PERSONAL_COURSES, d.training?.courseId) || !Number.isInteger(d.training.remaining) || !number(d.training.remaining, 1, Personal.PERSONAL_COURSES[d.training.courseId].hours * 2))) fail();
   if (!management || !Array.isArray(management.team) || management.team.length > 3 || !number(management.arrears, 0)) fail();
   const roles = new Set();
   for (const hire of management.team) {

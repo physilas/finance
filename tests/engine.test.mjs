@@ -10,7 +10,7 @@ function createGame(...args) {
   s.bank.deposits = 8000000; s.bank.clients = 1600; s.bank.policy.marketing = 6000;
   s.bank.loans = [{ amount: 6600000, rate: .068, pd: .022, weight: .75, remaining: 84 * 720, vintage: -1 }];
   s.insurance.clients = [1800, 1000, 100]; s.insurance.reserves = 600000; s.insurance.policy.marketing = 4000;
-  s.salary = 2000; s.jobIncome = 0; s.history = [{ month: 0, wealth: 6000000 }];
+  s.salary = 2000; s.jobIncome = 0; s.career.job = 'independent'; s.history = [{ month: 0, wealth: 6000000 }];
   return s;
 }
 
@@ -163,6 +163,6 @@ test('old saves migrate without deleting progress or adding job income', () => {
   const s = createGame(0); s.version = 1; delete s.jobIncome;
   for (const e of Object.values(s.entities)) delete e.founded;
   const migrated = validateSave(s);
-  assert.equal(migrated.version, 6); assert.equal(migrated.jobIncome, 0); near(wealth(migrated), 6000000);
+  assert.equal(migrated.version, 7); assert.equal(migrated.jobIncome, 0); near(wealth(migrated), 6000000);
   assert.ok(Object.values(migrated.entities).every(e => e.founded));
 });

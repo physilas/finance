@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { resolve, extname, sep } from 'node:path';
-import { createGame, foundCompany, transfer, buyAsset, hireEmployee, setWorkAreas, setSupervisor, setManagerPolicy, decideTask, advanceHours, assignTask, takeTask, planCampaign, requestRenewal, validateSave } from '../engine.js';
+import { createGame, foundCompany, transfer, buyAsset, hireEmployee, setWorkAreas, setSupervisor, setManagerPolicy, decideTask, advanceHours, assignTask, takeTask, planCampaign, requestRenewal, validateSave, startPersonalCourse } from '../engine.js';
 import { initialiseOffice } from '../operations.js';
 
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
@@ -480,6 +480,64 @@ try {
     assert.equal(await card(working.id).locator('[data-action="work-reject"]').isEnabled(), true);
     assert.deepEqual(errors, []); await deskContext.close();
     console.log('PASS: combined workdesk filters and search, per-company navigation, customer risk in previews, direct rejections and renewals, retained scroll positions after actions and navigation, mobile layouts and live filtering without losing focus.');
+  }
+  {
+    const personal = createGame(Date.now()); advanceHours(personal, 1620);
+    startPersonalCourse(personal, 'communication'); advanceHours(personal, 504); personal.paused = true; personal.speed = 60;
+    const personalContext = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+    const p = await personalContext.newPage(); p.on('pageerror', error => errors.push(error.message));
+    await p.addInitScript(snapshot => {
+      if (!localStorage.getItem('kapital-save-v1')) { snapshot.lastSeen = Date.now(); localStorage.setItem('kapital-save-v1', JSON.stringify(snapshot)); }
+    }, personal);
+    await p.goto(`http://127.0.0.1:${server.address().port}/`);
+    const close = () => p.locator('dialog [data-action="close"]').click();
+    const save = () => p.evaluate(() => JSON.parse(localStorage.getItem('kapital-save-v1')));
+    const openCareer = async () => { await p.locator('main [data-action="private"]').first().click(); await p.locator('dialog [data-action="personal"]').click(); };
+    const mobileLayouts = async () => {
+      for (const width of [320, 390, 430]) {
+        await p.setViewportSize({ width, height: 844 });
+        assert.ok(await p.locator('dialog').evaluate(el => el.scrollWidth <= el.clientWidth), 'Personal development fits mobile width');
+      }
+    };
+    await openCareer(); assert.match(await p.locator('#personal-training-status').textContent(), /Gespräche & Verhandlung/);
+    assert.equal(await p.locator('[data-action="personal-negotiate"]').isDisabled(), true); await mobileLayouts();
+    await p.locator('[data-action="personal-jobs"]').first().click();
+    assert.equal(await p.locator('[data-action="personal-job"][data-id="advisor"]').isDisabled(), true);
+    assert.equal(await p.locator('[data-personal-job]').count(), 6); await mobileLayouts();
+    await p.locator('[data-action="personal-courses"]').first().click();
+    assert.equal(await p.locator('[data-personal-course]').count(), 4);
+    assert.equal(await p.locator('[data-action="personal-train"][data-id="expertise"]').isDisabled(), true); await mobileLayouts();
+    await close(); await p.locator('.clock-bar [data-action="pause"]').click(); await openCareer();
+    await p.locator('#personal-mode').focus();
+    await p.evaluate(() => { window.personalModeInput = document.activeElement; });
+    await p.waitForFunction(() => document.querySelector('#personal-training-status')?.textContent.includes('Aktuell kein Kurs'), undefined, { timeout: 15000 });
+    await p.waitForFunction(() => !document.querySelector('[data-action="personal-negotiate"]').disabled);
+    assert.ok(await p.evaluate(() => personalModeInput === document.activeElement && personalModeInput.isConnected));
+    await close(); await p.locator('.clock-bar [data-action="pause"]').click(); await openCareer();
+    await p.locator('[data-action="personal-negotiate"]').click();
+    assert.ok((await save()).jobIncome > 2400); assert.equal(await p.locator('[data-action="personal-negotiate"]').isDisabled(), true);
+    await p.locator('[data-action="personal-courses"]').first().click(); const before = (await save()).entities.private.cash;
+    await p.locator('[data-action="personal-train"][data-id="expertise"]').click();
+    assert.equal((await save()).entities.private.cash, before - 900);
+    assert.equal((await save()).career.development.training.courseId, 'expertise');
+    await p.locator('[data-action="personal-jobs"]').first().click();
+    assert.equal(await p.locator('[data-action="personal-job"][data-id="advisor"]').isEnabled(), true);
+    await p.locator('[data-action="personal-job"][data-id="advisor"]').click();
+    assert.equal((await save()).jobIncome, 3000); assert.equal((await save()).career.development.role, 'advisor');
+    await p.locator('[data-action="personal"]').click();
+    await p.locator('#personal-mode').selectOption('part'); await p.locator('#personal-mode-form button[type="submit"]').click();
+    assert.equal((await save()).jobIncome, 1500); assert.match(await p.locator('#personal-training-status').textContent(), /480 Spielstunden/);
+    await mobileLayouts();
+    if (process.env.PERSONAL_SCREENSHOT) { await p.setViewportSize({ width: 390, height: 844 }); await p.locator('dialog').evaluate(el => { el.scrollTop = 0; }); await p.screenshot({ path: process.env.PERSONAL_SCREENSHOT }); }
+    await p.locator('dialog [data-action="private"]').click();
+    assert.match(await p.locator('#life-job option[value="full"]').textContent(), /3\.000/);
+    assert.match(await p.locator('#life-job option[value="part"]').textContent(), /1\.500/);
+    await p.reload(); await openCareer();
+    assert.equal(await p.locator('#personal-mode').inputValue(), 'part');
+    assert.match(await p.locator('#personal-training-status').textContent(), /Finanzwissen & Analyse/);
+    assert.equal((await save()).career.development.completed, 1); validateSave(await save());
+    assert.deepEqual(errors, []); await personalContext.close();
+    console.log('PASS: personal career navigation, job requirements, study completion and salary eligibility without losing focus, course payment, job change, part-time pay, mobile layouts and reload persistence.');
   }
 } finally {
   if (browser) await browser.close();
