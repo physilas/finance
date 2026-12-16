@@ -223,6 +223,11 @@ try {
   const governance = createGame(); governance.entities.private.cash = 200000;
   foundCompany(governance, 'holding'); transfer(governance, 'private', 'holding', 150000);
   foundCompany(governance, 'insurance'); foundCompany(governance, 'bank'); transfer(governance, 'holding', 'insurance', 70000);
+  const bankOrg = governance.operations.companies.bank, bankApplicant = bankOrg.candidates.find(e => e.rank === 'lead');
+  hireEmployee(governance, 'bank', bankApplicant.id);
+  const bankLead = bankOrg.staff.find(e => e.id === bankApplicant.id), bankRequest = bankOrg.tasks.find(t => t.kind === 'prospect');
+  Object.assign(bankRequest, { kind: 'loan', rate: .08, risk: .08, amount: 5000, term: 60, collateral: .1 });
+  takeTask(governance, 'bank', bankRequest.id);
   const org = governance.operations.companies.insurance;
   function addStaff(rank) { const candidate = org.candidates.find(e => e.rank === rank); hireEmployee(governance, 'insurance', candidate.id); return org.staff.find(e => e.id === candidate.id); }
   const clerk = addStaff('employee'), teamLead = addStaff('lead'), ceo = addStaff('director');
@@ -265,6 +270,33 @@ try {
   assert.equal(policy.underwritingRules[1].minSolvency, 1.8); assert.equal(policy.underwritingRules[2].price, 1.3);
   assert.equal(policy.autoClaimFunding, true); assert.equal(policy.autoReinvest, true); assert.equal(policy.repeatInvestments, false);
   assert.equal(policy.liquidityReserve, 2000); await controlClose();
+
+  await controlPage.locator('nav [data-view="bank"]').click();
+  await controlPage.locator('main [data-action="workforce"]').first().click();
+  await controlPage.locator(`[data-action="work-person"][data-id="${bankLead.id}"]`).click();
+  await controlPage.locator('#manager-mode').selectOption('delegate');
+  await controlPage.locator('#manager-risk').fill('2');
+  await controlPage.locator('#manager-loan-margin').fill('3.25');
+  await controlPage.locator('#manager-loan-risk-mode').selectOption('margin');
+  await controlPage.locator('#manager-loan-security').selectOption('ifNeeded');
+  await controlPage.locator('#manager-loan-outside').selectOption('reject');
+  await governanceLayouts();
+  await controlPage.locator('#manager-policy-form button[type="submit"]').click();
+  policy = (await controlSave()).operations.companies.bank.staff.find(e => e.id === bankLead.id).policy;
+  assert.equal(policy.loanMinMargin, .0325); assert.equal(policy.loanRiskMode, 'margin');
+  assert.equal(policy.loanSecurity, 'ifNeeded'); assert.equal(policy.loanOutsideRules, 'reject');
+  await controlPage.reload();
+  await controlPage.locator('nav [data-view="bank"]').click(); await controlPage.locator('main [data-action="workforce"]').first().click();
+  await controlPage.locator(`[data-action="work-person"][data-id="${bankLead.id}"]`).click();
+  assert.equal(await controlPage.locator('#manager-loan-margin').inputValue(), '3.25');
+  assert.equal(await controlPage.locator('#manager-loan-risk-mode').inputValue(), 'margin'); await controlClose();
+  await controlPage.locator('main [data-action="workdesk"]').click();
+  await controlPage.locator(`[data-action="work-task"][data-id="${bankRequest.id}"]`).click();
+  assert.match(await controlPage.locator('#work-quote-preview').textContent(), /2,16 Prozentpunkte/);
+  await controlPage.locator('#work-secured').check();
+  assert.match(await controlPage.locator('#work-quote-preview').textContent(), /3,83 Prozentpunkte/);
+  await governanceLayouts(); await controlClose();
+  console.log('PASS: bank credit margin, risk exception, security and rejection rules save and reload; credit previews update with collateral at three mobile widths.');
 
   await controlPage.locator('nav [data-view="holding"]').click();
   await controlPage.locator('main [data-action="distributions"]').click();
@@ -373,6 +405,41 @@ try {
   assert.deepEqual(errors, []); await personnelContext.close();
   console.log('PASS: all applicant areas and prior careers, stable first impressions after hiring/reload, both company types, mobile layouts and live twelve-month reveal without losing input focus.');
 
+  {
+    const priority = createGame(Date.now(), 91); priority.entities.private.cash = 200000;
+    foundCompany(priority, 'holding'); transfer(priority, 'private', 'holding', 160000);
+    foundCompany(priority, 'insurance'); transfer(priority, 'holding', 'insurance', 80000);
+    const c = priority.operations.companies.insurance, template = c.tasks.find(t => t.kind === 'prospect');
+    c.tasks = Array.from({ length: 40 }, (_, index) => ({ ...structuredClone(template), id: priority.serial++, name: `Anfrage ${index + 1}` }));
+    const applicant = c.candidates.find(e => e.rank === 'employee'), lead = c.candidates.find(e => e.rank === 'lead');
+    hireEmployee(priority, 'insurance', applicant.id); hireEmployee(priority, 'insurance', lead.id);
+    const worker = c.staff.find(e => e.id === applicant.id), interrupted = c.tasks[0];
+    setWorkAreas(priority, 'insurance', worker.id, ['marketing', 'reinsurance'], ''); worker.knowledge.marketing = 50;
+    assignTask(priority, 'insurance', interrupted.id, worker.id); setSupervisor(priority, 'insurance', worker.id, lead.id);
+    advanceHours(priority, 1); priority.paused = true; validateSave(priority);
+    const renewal = c.tasks.find(t => t.kind === 'reinsurance'); assert.equal(c.tasks.length, 41);
+    const priorityContext = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+    const priorityPage = await priorityContext.newPage(); priorityPage.on('pageerror', error => errors.push(error.message));
+    await priorityPage.addInitScript(snapshot => { if (!localStorage.getItem('kapital-save-v1')) { snapshot.lastSeen = Date.now(); localStorage.setItem('kapital-save-v1', JSON.stringify(snapshot)); } }, priority);
+    await priorityPage.goto(`http://127.0.0.1:${server.address().port}/`);
+    const openPriorityDesk = async () => { await priorityPage.locator('nav [data-view="insurance"]').click(); await priorityPage.locator('main [data-action="workdesk"]').click(); };
+    await openPriorityDesk();
+    assert.equal(await priorityPage.locator('#workdesk-total').textContent(), '41');
+    assert.equal(await priorityPage.locator('#workdesk-tasks .work-task-row').first().getAttribute('data-task-id'), String(renewal.id));
+    assert.match(await priorityPage.locator('#workdesk-tasks .work-task-row').first().textContent(), /Höchste Priorität/);
+    assert.match(await priorityPage.locator(`[data-task-id="${interrupted.id}"]`).textContent(), /pausiert · noch 24 Spielstunden/);
+    for (const width of [320, 390, 430]) {
+      await priorityPage.setViewportSize({ width, height: 844 });
+      assert.ok(await priorityPage.locator('dialog').evaluate(el => el.scrollWidth <= el.clientWidth));
+    }
+    await priorityPage.locator('#work-filter-kind').selectOption('reinsurance'); assert.equal(await priorityPage.locator('#workdesk-tasks .work-task-row').count(), 1);
+    await priorityPage.reload(); await openPriorityDesk();
+    assert.equal(await priorityPage.locator('#workdesk-total').textContent(), '41');
+    assert.equal(await priorityPage.locator('#workdesk-tasks .work-task-row').first().getAttribute('data-task-id'), String(renewal.id));
+    assert.match(await priorityPage.locator(`[data-task-id="${interrupted.id}"]`).textContent(), /pausiert · noch 24 Spielstunden/);
+    assert.deepEqual(errors, []); await priorityContext.close();
+    console.log('PASS: full 41-item desk loads and reloads, reinsurance stays first with highest priority, paused progress is visible, filters and three mobile layouts work.');
+  }
   {
     const desk = createGame(Date.now(), 91); desk.entities.private.cash = 200000; desk.paused = true; desk.speed = 60;
     foundCompany(desk, 'holding'); transfer(desk, 'private', 'holding', 160000);

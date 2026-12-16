@@ -15,7 +15,7 @@ test('v2 migration preserves balances and does not impose payroll or financing',
   delete s.career; delete s.management; delete s.financing; delete s.board;
   const before = structuredClone(s), restored = validateSave(s);
   assert.deepEqual(s, before); near(wealth(restored), wealth(before));
-  assert.equal(restored.version, 7); assert.equal(restored.board.applications.length, 1);
+  assert.equal(restored.version, 8); assert.equal(restored.board.applications.length, 1);
   assert.equal(payroll(restored), 0); assert.equal(restored.financing.notes.length, 0);
   assert.equal(restored.jobIncome, 2400); assert.equal(restored.management.policy.autoCredit, false);
 });

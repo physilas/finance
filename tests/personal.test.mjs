@@ -9,7 +9,7 @@ test('v6 migration preserves private money, employment, reports and history in e
     const s = createGame(0); setLife(s, 'job', mode); advanceHours(s, 800);
     s.version = 6; delete s.career.development;
     const before = structuredClone(s), restored = validateSave(s);
-    assert.deepEqual(s, before); assert.equal(restored.version, 7);
+    assert.deepEqual(s, before); assert.equal(restored.version, 8);
     near(wealth(restored), wealth(s)); assert.equal(restored.jobIncome, s.jobIncome);
     assert.deepEqual(restored.report, s.report); assert.deepEqual(restored.career.incomeHistory, s.career.incomeHistory);
     assert.equal(restored.career.development.salary, 2400); assert.equal(restored.career.development.training, null);

@@ -96,6 +96,22 @@ Nach drei gearbeiteten Monaten in deiner Stelle kannst du erstmals Gehalt verhan
 
 Erste Fortbildung, erster Stellenwechsel und erste Gehaltserhöhung erscheinen in deiner Geschichte. Bestehende Spielstände werden auf Schema 7 übernommen: Kassen, bisheriges Jobeinkommen, Holdinggehalt, Unternehmen und Historie bleiben erhalten. Die persönliche Entwicklung beginnt mit Grundfähigkeiten und ohne rückwirkend zugeschriebene Erfahrung oder laufende Verpflichtungen.
 
+## Kreditregeln für Bankteams (v1.9)
+
+Unter **Bank → Personal → Führungskraft → Führungsauftrag** kannst du eine **Mindestmarge X** in jährlichen Prozentpunkten festlegen. Die Marge ist der angebotene Kreditzins abzüglich des erwarteten jährlichen Verlusts nach Sicherheiten, vor Refinanzierung, Betriebskosten und Steuern. Der Verlust berücksichtigt die Ausfallwahrscheinlichkeit, die im Modell erzielbare Verwertung der Sicherheiten und die aktuelle Wirtschaftslage. Bei Einzelkrediten zählt die fachliche Bearbeitung; bei Firmenkrediten wird vorsichtig die obere aktuelle Risikoschätzung verwendet. Ein Kredit wird nur automatisch angenommen, wenn seine Marge **größer als X** ist. Ein leeres Feld deaktiviert die Margenprüfung.
+
+Die Risikogrenze kann als harte Obergrenze gelten oder bei ausreichender Mindestmarge höhere Risiken erlauben. Zusätzlich besicherte Angebote werden je nach Auftrag nie, falls nötig oder immer geprüft. Dabei zählen sowohl die höhere Besicherung und das geringere Ausfallrisiko als auch der um 0,4 Prozentpunkte niedrigere Zins. Ohne ausdrücklichen Bedarf bleibt das ursprüngliche Angebot erhalten. Firmenkunden müssen zusätzliche Sicherheiten tatsächlich anbieten können.
+
+Erfüllt keine erlaubte Variante die Risiko- und Margenregeln, wird der Kredit wahlweise automatisch abgelehnt oder dir vorgelegt. Alle Führungskräfte in der Berichtskette müssen die gewählten Konditionen erlauben. Verlangt eine von der Verletzung betroffene Führungskraft deine Prüfung, bleibt der Vorgang bei dir. Ein Kreditbetrag oberhalb der Vollmacht, fehlende Liquidität oder eine zu niedrige Kapitalquote führen weiterhin zur Vorlage und stündlichen erneuten Prüfung. Als Chefsache reservierte Vorgänge werden nicht automatisch entschieden. Diese Regeln gelten für Einzel- und Firmenkredite; die Kreditvorschau zeigt Risiko, erwarteten Verlust und Marge beim Wechsel der Sicherheiten.
+
+Spielstände bis Schema 7 werden auf Schema 8 übernommen. Bestehende Führungsaufträge beginnen ohne Mindestmarge, ohne zusätzliche automatische Sicherheiten und mit Vorlage statt automatischer Ablehnung. Neue Führungsaufträge bieten die automatische Ablehnung und die bedarfsweise Sicherheitenprüfung an; das Entscheidungsrecht bleibt zunächst bei dir. Bestehende Kredite, Kassen, Mitarbeiter und persönliche Entwicklung bleiben erhalten.
+
+## Rückversicherung hat Vorrang (v1.9.1)
+
+Rückversicherungsaufträge stehen auf dem Schreibtisch an erster Stelle und werden vor allen anderen Aufgaben zugeteilt und freigegeben, auch vor Anlagenverkäufen. Fehlt Deckung oder endet sie innerhalb eines Spielmonats, wird der Auftrag bereits in der nächsten Spielstunde angelegt. Zu den 40 normalen Plätzen kommt ein reservierter Zusatzplatz für genau einen Rückversicherungsauftrag. Auch ein vollständig belegter Schreibtisch blockiert ihn dadurch nicht; bestehende Anfragen bleiben erhalten.
+
+Ist kein geeigneter Mitarbeiter frei, unterbricht ein dem Führungsteam zugeordneter Mitarbeiter eine andere Aufgabe für die Rückversicherung. Restarbeit und Qualität bleiben beim Pausieren, Speichern und Fortsetzen erhalten. Freie geeignete Mitarbeiter werden bevorzugt, bevor laufende Arbeit pausiert wird. Fachliche Zuständigkeiten, Führungsaufträge und ausdrücklich als Chefsache reservierte Vorgänge bleiben berücksichtigt. Auch mit automatischer Priorität braucht der Abschluss einen passenden Mitarbeiter und die erforderlichen Entscheidungsrechte.
+
 ## Tempo
 
 Standard: 5 echte Sekunden = 1 Spielstunde, 1 echte Stunde = 1 Spielmonat. 8 Stunden Abwesenheit ergeben 8 Spielmonate. Einstellbar auf 4×, 12× und 60×. Bei 60× entspricht eine echte Minute einem Spielmonat. Pause stoppt auch Offline-Fortschritt.

@@ -11,18 +11,21 @@ export const COURSES = {
 };
 const OWNERS = ['bank', 'insurance'];
 const MONTH = 720, YEAR = 8640;
+const DESK_LIMIT = 40;
+export const workTaskPriority = task => task.kind === 'reinsurance' ? 0 : task.kind === 'asset_sale' ? 1 : 2;
 const clamp = (x, min, max) => Math.min(max, Math.max(min, x));
 const sum = (xs, fn = x => x) => xs.reduce((total, item) => total + fn(item), 0);
 const basePremium = [720, 420, 3600];
 const names = ['Alina', 'Ben', 'Clara', 'Deniz', 'Emma', 'Finn', 'Greta', 'Hadi', 'Ida', 'Jan', 'Kira', 'Leon', 'Mina', 'Noah', 'Ola', 'Pia'];
 const surnames = ['Wagner', 'Richter', 'Koch', 'Becker', 'Schulz', 'Krüger', 'Wolf', 'Neumann', 'Braun', 'Keller', 'Schmidt', 'Yilmaz'];
-const policy = () => ({ mode: 'review', loanLimit: 10000, riskLimit: .06, marketingBudget: 100, investmentBudget: 10000, claimLimit: 10000, minCapital: .18, minSolvency: 1.5, price: 1.1, repeatMarketing: false, repeatInvestments: false, renewReinsurance: false, reinsuranceShare: .4, underwritingRules: null, autoClaimFunding: false, claimSaleLimit: 20000, saleScope: 'bonds', liquidityReserve: 1000, autoReinvest: false });
+const creditPolicy = () => ({ loanMinMargin: null, loanRiskMode: 'limit', loanSecurity: 'ifNeeded', loanOutsideRules: 'reject' });
+const policy = () => ({ mode: 'review', loanLimit: 10000, riskLimit: .06, ...creditPolicy(), marketingBudget: 100, investmentBudget: 10000, claimLimit: 10000, minCapital: .18, minSolvency: 1.5, price: 1.1, repeatMarketing: false, repeatInvestments: false, renewReinsurance: false, reinsuranceShare: .4, underwritingRules: null, autoClaimFunding: false, claimSaleLimit: 20000, saleScope: 'bonds', liquidityReserve: 1000, autoReinvest: false });
 const companyState = () => ({ manual: false, staff: [], candidates: [], tasks: [], contracts: [], campaigns: [], claims: [], unprocessedClaims: 0, reinsurance: null, reputation: .65, history: [], arrears: 0, leads: 0 });
-export const createOperations = seed => ({ version: 3, seed: (seed ^ 0x3b9aca07) >>> 0, companies: Object.fromEntries(OWNERS.map(owner => [owner, companyState()])) });
+export const createOperations = seed => ({ version: 4, seed: (seed ^ 0x3b9aca07) >>> 0, companies: Object.fromEntries(OWNERS.map(owner => [owner, companyState()])) });
 export function migrateOperations(s) {
   const operations = s.operations;
-  if (operations?.version === 3) return;
-  if (![1, 2].includes(operations?.version)) throw new Error('Unbekannte Organisationsdaten.');
+  if (operations?.version === 4) return;
+  if (![1, 2, 3].includes(operations?.version)) throw new Error('Unbekannte Organisationsdaten.');
   for (const owner of OWNERS) {
     const c = operations.companies[owner];
     if (operations.version === 1) {
@@ -33,11 +36,24 @@ export function migrateOperations(s) {
       }
       for (const claim of c.claims) claim.assetSales = 0;
     }
-    for (const e of [...c.staff, ...c.candidates]) e.career = priorCareer(e, owner);
-    // Older saves only recorded completed company months, not the hiring hour.
-    for (const e of c.staff) e.joinedHour = Math.max(0, s.hour - e.experience * MONTH);
+    if (operations.version < 3) {
+      for (const e of [...c.staff, ...c.candidates]) e.career = priorCareer(e, owner);
+      // Older saves only recorded completed company months, not the hiring hour.
+      for (const e of c.staff) e.joinedHour = Math.max(0, s.hour - e.experience * MONTH);
+    }
+    // Existing mandates keep their previous escalation and security behaviour.
+    for (const e of c.staff) e.policy = { ...e.policy, ...creditPolicy(), loanSecurity: 'never', loanOutsideRules: 'review' };
   }
-  operations.version = 3;
+  operations.version = 4;
+}
+function validCreditPolicy(p) {
+  return (p.loanMinMargin === null || Number.isFinite(p.loanMinMargin) && p.loanMinMargin >= 0 && p.loanMinMargin <= 1) && ['limit', 'margin'].includes(p.loanRiskMode) && (p.loanRiskMode !== 'margin' || p.loanMinMargin !== null) && ['never', 'ifNeeded', 'always'].includes(p.loanSecurity) && ['review', 'reject'].includes(p.loanOutsideRules);
+}
+export function creditEconomics(s, terms, risk = terms.pd) {
+  const assessedRisk = clamp(risk * (1 + Math.max(0, -.01 - s.macro.growth) * 22 + s.macro.stress * 2), 0, .7);
+  const recovery = Math.min(.85, .2 + terms.collateral * .7);
+  const expectedLoss = assessedRisk * (1 - recovery);
+  return { assessedRisk, recovery, expectedLoss, margin: terms.rate - expectedLoss };
 }
 function personFraction(person, key) {
   let hash = 2166136261;
@@ -117,7 +133,8 @@ export function refreshCandidates(s, owner) {
 }
 function newTask(s, owner, kind, fields = {}) {
   const c = s.operations.companies[owner];
-  if (c.tasks.length >= 40) return null;
+  // Reinsurance has its own extra slot, including when every normal slot is protected.
+  if (kind === 'reinsurance' ? c.tasks.length >= DESK_LIMIT + 1 || c.tasks.some(task => task.kind === 'reinsurance') : c.tasks.length >= DESK_LIMIT) return null;
   const task = { id: s.serial++, kind, name: personName(s), status: 'pending', assignee: null, remaining: 0, quality: 50, created: s.hour, escalated: false, ownerHeld: false, escalationReason: '', ...fields };
   c.tasks.push(task); return task;
 }
@@ -221,6 +238,7 @@ export function setManagerPolicy(s, owner, id, settings) {
   if (Array.isArray(p.underwritingRules)) p.underwritingRules = p.underwritingRules.map(rule => ({ ...rule, minSolvency: rule?.minSolvency ?? null }));
   if (e.rank === 'employee' || !['review', 'delegate'].includes(p.mode) || !Number.isFinite(p.loanLimit) || p.loanLimit < 0 || p.loanLimit > 1e7 || !Number.isFinite(p.riskLimit) || p.riskLimit < .005 || p.riskLimit > .2 || !Number.isFinite(p.marketingBudget) || p.marketingBudget < 0 || p.marketingBudget > 5000 || !Number.isFinite(p.minCapital) || p.minCapital < .145 || p.minCapital > .5 || !Number.isFinite(p.minSolvency) || p.minSolvency < 1.25 || p.minSolvency > 5 || !Number.isFinite(p.price) || p.price < .8 || p.price > 1.6 || typeof p.repeatMarketing !== 'boolean') throw new Error('Führungsauftrag und Entscheidungsgrenzen prüfen.');
   if (!Number.isFinite(p.investmentBudget) || p.investmentBudget < 0 || p.investmentBudget > 1e7 || !Number.isFinite(p.claimLimit) || p.claimLimit < 0 || p.claimLimit > 1e7 || !Number.isFinite(p.reinsuranceShare) || p.reinsuranceShare < 0 || p.reinsuranceShare > .9 || typeof p.repeatInvestments !== 'boolean' || typeof p.renewReinsurance !== 'boolean') throw new Error('Grenzen für Kapitalanlage, Schäden und Rückversicherung prüfen.');
+  if (!validCreditPolicy(p)) throw new Error('Kreditregeln prüfen: Mindestmarge von 0 bis 100 Prozentpunkten; eine Risikoausnahme braucht eine Mindestmarge.');
   if (!validUnderwritingRules(p.underwritingRules)) throw new Error('Tarifstufen brauchen aufsteigende Profilgrenzen (10–300 %), 80–160 % Prämie, 0 oder 500 € Selbstbeteiligung und gültige Solvenzgrenzen.');
   if (typeof p.autoClaimFunding !== 'boolean' || typeof p.autoReinvest !== 'boolean' || !['bonds', 'all'].includes(p.saleScope) || !Number.isFinite(p.claimSaleLimit) || p.claimSaleLimit < 0 || p.claimSaleLimit > 1e7 || !Number.isFinite(p.liquidityReserve) || p.liquidityReserve < 0 || p.liquidityReserve > 1e7 || (e.rank !== 'director' || owner !== 'insurance') && (p.autoClaimFunding || p.autoReinvest)) throw new Error('Liquiditätsautomatik braucht eine Versicherungs-Geschäftsleitung und gültige Verkaufs- und Kassenlimits.');
   if (p.autoReinvest) p.repeatInvestments = false;
@@ -244,8 +262,24 @@ export function assignTask(s, owner, taskId, staffId) {
 }
 function startTask(task, e) {
   task.assignee = e.id; task.status = 'working'; task.escalated = false; task.ownerHeld = false; task.escalationReason = '';
-  const skill = e.knowledge[departmentFor(task)];
-  task.remaining = Math.max(4, Math.ceil(40 * (1 - skill / 125))); task.quality = skill;
+  if (task.remaining <= 0) {
+    const skill = e.knowledge[departmentFor(task)];
+    task.remaining = Math.max(4, Math.ceil(40 * (1 - skill / 125))); task.quality = skill;
+  }
+}
+function ensureReinsuranceTask(s, owner, c) {
+  if (owner !== 'insurance' || c.reinsurance?.expires > s.hour + MONTH || c.tasks.some(task => task.kind === 'reinsurance')) return;
+  const boss = c.staff.find(e => e.rank !== 'employee' && e.policy.renewReinsurance && e.areas.includes('reinsurance'));
+  newTask(s, owner, 'reinsurance', { name: 'Rückversicherung verhandeln', share: boss?.policy.reinsuranceShare ?? s.insurance.policy.reinsurance, months: 12 });
+}
+function prioritiseReinsurance(s, owner, c) {
+  if (!c.tasks.some(task => task.kind === 'reinsurance' && task.status === 'pending' && !task.ownerHeld)) return;
+  const workers = c.staff.filter(e => e.rank === 'employee' && !e.training && e.parentId !== null && e.areas.includes('reinsurance') && !reportingChain(c, e).some(boss => boss.training));
+  if (workers.some(worker => !c.tasks.some(task => task.assignee === worker.id && task.status === 'working'))) return;
+  const interrupted = c.tasks.filter(task => task.status === 'working' && task.kind !== 'reinsurance' && workers.some(worker => worker.id === task.assignee)).sort((a, b) => workTaskPriority(b) - workTaskPriority(a))[0];
+  if (!interrupted) return;
+  interrupted.status = 'pending'; interrupted.assignee = null;
+  record(s, owner, `${interrupted.name}: für Rückversicherung unterbrochen; ${interrupted.remaining} Spielstunden Restarbeit bleiben erhalten.`);
 }
 export function takeTask(s, owner, id) {
   const c = office(s, owner), task = c.tasks.find(t => t.id === id);
@@ -269,6 +303,28 @@ export function campaignForecast(budget, channel, quality = 50, reputation = .65
   return budget / (1 + budget / 1800) / ({ local: 65, search: 80, broker: 115 }[channel]) * (.65 + quality / 100) * ((.5 + reputation) / 1.15);
 }
 function removeTask(c, task) { c.tasks = c.tasks.filter(t => t !== task); }
+function delegatedCredit(s, owner, task, chain, context) {
+  const required = chain.some(boss => boss.policy.loanSecurity === 'always');
+  const forbidden = chain.some(boss => boss.policy.loanSecurity === 'never');
+  if (required && forbidden) return { blocked: 'Die Führungsaufträge widersprechen sich bei zusätzlichen Sicherheiten.' };
+  const variants = required ? [true] : forbidden ? [false] : [false, true];
+  const attempts = variants.map(secured => {
+    const values = { secured }, preview = taskPreview(s, owner, task.id, values, context), failures = [];
+    for (const boss of chain) {
+      const p = boss.policy;
+      if (secured && preview.securityAvailable === false) failures.push({ boss, reason: 'Der Kunde hat keine zusätzlichen Sicherheiten.' });
+      if (p.loanRiskMode === 'limit' && preview.assessedRisk > p.riskLimit + 1e-10) failures.push({ boss, reason: 'Das Ausfallrisiko nach Prüfung und Sicherheiten überschreitet den Führungsauftrag.' });
+      if (p.loanMinMargin !== null && preview.margin - p.loanMinMargin <= 1e-10) failures.push({ boss, reason: 'Die Marge nach erwartetem Kreditverlust liegt nicht über der festgelegten Mindestmarge.' });
+    }
+    return { values, preview, failures };
+  });
+  const eligible = attempts.filter(attempt => !attempt.failures.length);
+  const selected = eligible.find(({ preview }) => !preview.blocked && preview.accepted !== false && chain.every(boss => preview.capitalRatio >= boss.policy.minCapital)) || eligible[0];
+  if (selected) return { values: selected.values, preview: selected.preview, blocked: '' };
+  const failures = attempts.flatMap(attempt => attempt.failures);
+  const escalation = failures.find(({ boss }) => boss.policy.loanOutsideRules === 'review');
+  return { blocked: (escalation || failures[0]).reason, reject: !escalation };
+}
 function delegationDecision(s, owner, c, task, worker, context) {
   const chain = reportingChain(c, worker), values = {};
   const result = { chain, values, blocked: '', preview: null };
@@ -282,7 +338,12 @@ function delegationDecision(s, owner, c, task, worker, context) {
   }
   if (task.authorisedBy && !chain.some(boss => boss.id === task.authorisedBy)) return block('Dieser Auftrag gehört zum Zuständigkeitsbereich einer anderen Geschäftsleitung.');
   if (task.kind === 'campaign' && chain.some(boss => task.budget > boss.policy.marketingBudget)) return block('Das Kampagnenbudget überschreitet den Führungsauftrag.');
-  if (['loan', 'board_loan'].includes(task.kind) && chain.some(boss => task.amount > boss.policy.loanLimit || task.risk > boss.policy.riskLimit)) return block('Kreditbetrag oder Risiko überschreiten den Führungsauftrag.');
+  if (['loan', 'board_loan'].includes(task.kind)) {
+    const credit = delegatedCredit(s, owner, task, chain, context);
+    if (credit.blocked) return { ...block(credit.blocked), reject: credit.reject };
+    if (chain.some(boss => task.amount > boss.policy.loanLimit)) return block('Der Kreditbetrag überschreitet den Führungsauftrag.');
+    Object.assign(values, credit.values); result.preview = credit.preview;
+  }
   if (task.kind.startsWith('claim_') && chain.some(boss => c.claims.find(claim => claim.id === task.claimId).amount > boss.policy.claimLimit)) return block('Der Schaden überschreitet die Freigabegrenze.');
   if (task.kind === 'reinsurance' && chain.some(boss => task.share > boss.policy.reinsuranceShare)) return block('Die Rückversicherungsquote überschreitet den Führungsauftrag.');
   let solvencyMinimum = Math.max(...chain.map(boss => boss.policy.minSolvency));
@@ -294,7 +355,7 @@ function delegationDecision(s, owner, c, task, worker, context) {
     values.deductible = explicit.length ? Math.max(...explicit.map(tier => tier.rule.deductible)) : 0;
     solvencyMinimum = Math.max(...tiers.map(tier => tier.rule.minSolvency ?? tier.boss.policy.minSolvency));
   }
-  result.preview = taskPreview(s, owner, task.id, values, context);
+  result.preview ||= taskPreview(s, owner, task.id, values, context);
   if (result.preview.blocked) return block(result.preview.blocked);
   if (result.preview.capitalRatio && chain.some(boss => result.preview.capitalRatio < boss.policy.minCapital)) return block('Die Kapitalquote unterschreitet den Führungsauftrag.');
   if (result.preview.solvency && result.preview.solvency < solvencyMinimum) return block(`Die Solvenz liegt nach Abschluss unter ${Math.round(solvencyMinimum * 100)} %.`);
@@ -415,6 +476,7 @@ export function taskPreview(s, owner, id, values = {}, context) {
     result.collateral = Math.min(.9, task.collateral + (secured ? .25 : 0));
     result.pd = task.risk * (1 - Math.max(0, task.quality - 50) / 200) * (secured ? .85 : 1);
     result.weight = Math.max(.3, 1 - result.collateral * .55);
+    Object.assign(result, creditEconomics(s, result));
     const bank = context.bankStats(s);
     result.capitalRatio = bank.capital / Math.max(1, bank.rwa + task.amount * result.weight);
     if (s.entities.bank.cash - task.amount < s.bank.deposits * .2 || result.capitalRatio < .145) result.blocked = 'Kredit würde den Kassenpuffer von 20 % oder die Kapitalquote von 14,5 % unterschreiten.';
@@ -530,6 +592,7 @@ export function operationsHour(s, context) {
     if (!s.entities[owner].founded || s.entities[owner].closed) continue;
     const c = s.operations.companies[owner];
     if (!c.manual) continue;
+    ensureReinsuranceTask(s, owner, c);
     const wages = officePayroll(s, owner) / MONTH;
     const due = wages + Math.min(c.arrears, Math.max(100, officePayroll(s, owner)) / MONTH);
     const paid = Math.min(Math.max(0, s.entities[owner].cash), due);
@@ -546,6 +609,7 @@ export function operationsHour(s, context) {
         record(s, owner, `${e.name}: Fortbildung abgeschlossen. Neues Gehalt ${e.salary} €/Monat.`);
       }
     }
+    prioritiseReinsurance(s, owner, c);
     for (const task of [...c.tasks]) if (task.status === 'working') {
       const worker = c.staff.find(e => e.id === task.assignee);
       if (!worker || worker.training || reportingChain(c, worker).some(boss => boss.training)) continue;
@@ -553,7 +617,7 @@ export function operationsHour(s, context) {
       if (task.remaining <= 0) task.status = 'review';
     }
     // Revisit prepared work using current funds, reporting lines and policies every game hour.
-    for (const task of [...c.tasks]) if (task.status === 'review' && !task.ownerHeld) {
+    for (const task of [...c.tasks].sort((a, b) => workTaskPriority(a) - workTaskPriority(b))) if (task.status === 'review' && !task.ownerHeld) {
       if (task.kind === 'asset_sale') {
         const claim = c.claims.find(claim => claim.id === task.fundingClaimId), ceo = c.staff.find(e => e.id === task.authorisedBy);
         if (!s.entities[owner].assets.some(asset => asset.id === task.assetId) || claim?.status === 'paid' || claim && ceo && s.entities[owner].cash >= claim.amount + ceo.policy.liquidityReserve) { removeTask(c, task); record(s, owner, `${task.name}: Verkauf nicht mehr erforderlich; Auftrag aufgehoben.`); continue; }
@@ -561,14 +625,17 @@ export function operationsHour(s, context) {
       const worker = c.staff.find(e => e.id === task.assignee && e.rank === 'employee' && e.areas.includes(departmentFor(task)));
       if (!worker) { task.status = 'pending'; task.assignee = null; task.remaining = 0; task.escalated = false; task.escalationReason = ''; continue; }
       const decision = delegationDecision(s, owner, c, task, worker, context);
-      if (!decision.blocked) decideTask(s, owner, task.id, 'approve', decision.values, context, true);
+      if (decision.reject) {
+        decideTask(s, owner, task.id, 'reject', {}, context, true);
+        record(s, owner, `${task.name}: automatisch abgelehnt · ${decision.blocked}`);
+      } else if (!decision.blocked) decideTask(s, owner, task.id, 'approve', decision.values, context, true);
       else {
         escalate(s, owner, task, decision.blocked);
         if (task.kind === 'claim_pay' && decision.preview?.payment && s.entities[owner].cash < decision.preview.payment) scheduleClaimFunding(s, owner, c, task, decision.chain, context);
       }
     }
     for (const worker of c.staff) if (worker.rank === 'employee' && !worker.training && worker.parentId !== null && !c.tasks.some(t => t.assignee === worker.id && t.status === 'working') && !reportingChain(c, worker).some(boss => boss.training)) {
-      const task = c.tasks.filter(t => t.status === 'pending' && !t.ownerHeld && worker.areas.includes(departmentFor(t)) && (!t.authorisedBy || reportingChain(c, worker).some(boss => boss.id === t.authorisedBy))).sort((a, b) => (a.kind !== 'asset_sale') - (b.kind !== 'asset_sale'))[0];
+      const task = c.tasks.filter(t => t.status === 'pending' && !t.ownerHeld && worker.areas.includes(departmentFor(t)) && (!t.authorisedBy || reportingChain(c, worker).some(boss => boss.id === t.authorisedBy))).sort((a, b) => workTaskPriority(a) - workTaskPriority(b))[0];
       if (task) startTask(task, worker);
     }
     // A monthly budget pays once at launch. Leads are delivered over the campaign's duration.
@@ -591,10 +658,6 @@ export function operationsHour(s, context) {
       if (owner === 'insurance') {
         if (c.unprocessedClaims > 0 && c.claims.filter(claim => claim.status !== 'paid').length < 200) { const amount = c.unprocessedClaims; c.unprocessedClaims = 0; registerClaim(s, amount); }
         for (const claim of c.claims) if (claim.status !== 'paid' && !c.tasks.some(t => t.claimId === claim.id) && c.tasks.length < 40) newTask(s, owner, claim.status === 'approved' ? 'claim_pay' : claim.status === 'documents' ? 'support' : 'claim_review', { name: claim.name, claimId: claim.id, ...(claim.status === 'documents' ? { issue: 'Schadenunterlagen nachfordern' } : {}) });
-        if ((!c.reinsurance || c.reinsurance.expires <= s.hour + MONTH) && !c.tasks.some(t => t.kind === 'reinsurance') && c.tasks.length < 40) {
-          const boss = c.staff.find(e => e.rank !== 'employee' && e.policy.renewReinsurance && e.areas.includes('reinsurance'));
-          newTask(s, owner, 'reinsurance', { name: 'Rückversicherung verhandeln', share: boss?.policy.reinsuranceShare ?? s.insurance.policy.reinsurance, months: 12 });
-        }
       }
       if (s.hour % 168 === 0 && c.tasks.length < 40 && !c.tasks.some(t => t.kind === 'support' && !t.claimId)) newTask(s, owner, 'support', { name: personName(s), issue: 'Frage zu Vertrag und Konditionen' });
       for (const boss of c.staff) if (boss.rank !== 'employee' && !boss.training && boss.policy.repeatMarketing && boss.policy.marketingBudget >= 20 && boss.areas.includes('marketing') && c.staff.some(e => e.rank === 'employee' && e.areas.includes('marketing') && reportingChain(c, e).some(m => m.id === boss.id)) && !c.tasks.some(t => t.kind === 'campaign') && !c.campaigns.some(t => t.remaining > 0 || t.ready >= 1) && c.tasks.length < 40) planCampaign(s, owner, { channel: 'search', budget: boss.policy.marketingBudget, months: 1, segment: -1 });
@@ -635,10 +698,12 @@ export function validateOperations(s, sharedIds) {
   const text = (v, max = 100) => typeof v === 'string' && v.length > 0 && v.length <= max;
   const unique = id => { if (!Number.isInteger(id) || !number(id, 1, s.serial - 1) || sharedIds.has(id)) fail(); sharedIds.add(id); };
   const o = s.operations;
-  if (!o || o.version !== 3 || !number(o.seed, 0, 2 ** 32 - 1) || !o.companies) fail();
+  if (!o || o.version !== 4 || !number(o.seed, 0, 2 ** 32 - 1) || !o.companies) fail();
   for (const owner of OWNERS) {
     const c = o.companies[owner], allowed = workAreas(owner);
-    if (!c || typeof c.manual !== 'boolean' || !number(c.reputation, 0, 1) || !number(c.leads, 0, 40.01) || !number(c.arrears) || c.arrears > s.entities[owner].debt + .1 || !number(c.unprocessedClaims) || !Array.isArray(c.claims) || c.claims.length > 300 || !Array.isArray(c.staff) || c.staff.length > 60 || !Array.isArray(c.candidates) || c.candidates.length > 6 || !Array.isArray(c.tasks) || c.tasks.length > 40 || !Array.isArray(c.contracts) || c.contracts.length > 600 || !Array.isArray(c.campaigns) || c.campaigns.length > 12 || !Array.isArray(c.history) || c.history.length > 30 || !c.history.every(h => number(h.hour, 0, s.hour) && text(h.text, 400))) fail();
+    if (!c || typeof c.manual !== 'boolean' || !number(c.reputation, 0, 1) || !number(c.leads, 0, 40.01) || !number(c.arrears) || c.arrears > s.entities[owner].debt + .1 || !number(c.unprocessedClaims) || !Array.isArray(c.claims) || c.claims.length > 300 || !Array.isArray(c.staff) || c.staff.length > 60 || !Array.isArray(c.candidates) || c.candidates.length > 6 || !Array.isArray(c.tasks) || c.tasks.length > DESK_LIMIT + 1 || !Array.isArray(c.contracts) || c.contracts.length > 600 || !Array.isArray(c.campaigns) || c.campaigns.length > 12 || !Array.isArray(c.history) || c.history.length > 30 || !c.history.every(h => number(h.hour, 0, s.hour) && text(h.text, 400))) fail();
+    const reinsuranceTasks = c.tasks.filter(task => task.kind === 'reinsurance').length;
+    if (reinsuranceTasks > 1 || c.tasks.length > DESK_LIMIT && (owner !== 'insurance' || reinsuranceTasks !== 1)) fail();
     if (c.reinsurance !== null && (owner !== 'insurance' || !number(c.reinsurance?.share, 0, .9) || !number(c.reinsurance.expires, 0, s.hour + YEAR) || !number(c.reinsurance.loading, 1, 2))) fail();
     for (const person of [...c.staff, ...c.candidates]) {
       unique(person.id);
@@ -647,6 +712,7 @@ export function validateOperations(s, sharedIds) {
     }
     for (const e of c.staff) {
       const p = e.policy;
+      if (!p || !validCreditPolicy(p)) fail();
       if (!Number.isInteger(e.joinedHour) || !number(e.joinedHour, 0, s.hour)) fail();
       if (!number(e.experience, 0, 1200) || typeof e.teamName !== 'string' || e.teamName.length > 40 || e.rank !== 'employee' && !e.teamName.trim() || !p || !['review', 'delegate'].includes(p.mode) || !number(p.loanLimit, 0, 1e7) || !number(p.riskLimit, .005, .2) || !number(p.marketingBudget, 0, 5000) || !number(p.investmentBudget, 0, 1e7) || !number(p.claimLimit, 0, 1e7) || !number(p.reinsuranceShare, 0, .9) || !number(p.minCapital, .145, .5) || !number(p.minSolvency, 1.25, 5) || !number(p.price, .8, 1.6) || !['repeatMarketing', 'repeatInvestments', 'renewReinsurance'].every(k => typeof p[k] === 'boolean') || (e.training !== null && (!Object.hasOwn(COURSES, e.training?.courseId) || !number(e.training.remaining, 1, COURSES[e.training.courseId].hours)))) fail();
       if (!validUnderwritingRules(p.underwritingRules) || typeof p.autoClaimFunding !== 'boolean' || typeof p.autoReinvest !== 'boolean' || !number(p.claimSaleLimit, 0, 1e7) || !number(p.liquidityReserve, 0, 1e7) || !['bonds', 'all'].includes(p.saleScope) || (e.rank !== 'director' || owner !== 'insurance') && (p.autoClaimFunding || p.autoReinvest)) fail();

@@ -2,8 +2,8 @@
 import * as Work from './operations.js';
 import * as Personal from './personal.js';
 export { PERSONAL_SKILLS, PERSONAL_JOBS, PERSONAL_COURSES, personalStats, jobOpportunities, personalCoursePreview } from './personal.js';
-export { DEPARTMENTS, LEVELS, SKILLS, CAREER_SECTORS, COURSES, workAreas, assessEmployee, departmentFor, managerCapacity, reportingChain, officePayroll, campaignForecast, reinsuranceCover, effectivePremium } from './operations.js';
-export const VERSION = 7;
+export { DEPARTMENTS, LEVELS, SKILLS, CAREER_SECTORS, COURSES, workAreas, assessEmployee, departmentFor, managerCapacity, reportingChain, officePayroll, campaignForecast, reinsuranceCover, effectivePremium, workTaskPriority } from './operations.js';
+export const VERSION = 8;
 export const HOUR_MS = 5000; // 720 game hours = one real hour.
 export const MAX_OFFLINE_MS = 7 * 86400000;
 export const OWNERS = ['private', 'holding', 'bank', 'insurance'];
@@ -393,7 +393,8 @@ export function applicationPreview(s, id, mode = 'standard') {
   else if (cash < s.bank.deposits * .2) blocked = 'Kasse für Kredit und 20 % Einlagenpuffer reicht nicht.';
   else if (capitalRatio < .145) blocked = 'Kapitalquote würde unter 14,5 % fallen.';
   else if (liquidity < 1) blocked = 'Liquidität würde unter 100 % fallen.';
-  return { rate, collateral, weight, pd, capitalRatio, liquidity, blocked, accepted: rate <= a.maxRate, estimate: applicationAssessment(s, id).estimate * (secured ? .85 : 1) };
+  const assessment = applicationAssessment(s, id);
+  return { rate, collateral, weight, pd, capitalRatio, liquidity, blocked, accepted: rate <= a.maxRate, securityAvailable: a.security, estimate: assessment.estimate * (secured ? .85 : 1), ...Work.creditEconomics(s, { rate, collateral, pd }, assessment.high * (secured ? .85 : 1)) };
 }
 function recordDecision(s, a, outcome, text) {
   s.board.applications = s.board.applications.filter(x => x.id !== a.id);
@@ -888,7 +889,7 @@ export function stressTest(s, severity = 1) {
   return { delta: wealth(t) - before, capital: Object.fromEntries(OWNERS.map(id => [id, equity(t, id)])), bank: bankStats(t), insurance: insuranceStats(t) };
 }
 export function validateSave(input) {
-  if (typeof input !== 'object' || !input || ![1, 2, 3, 4, 5, 6, VERSION].includes(input.version)) throw new Error('Unbekannter Spielstand.');
+  if (typeof input !== 'object' || !input || ![1, 2, 3, 4, 5, 6, 7, VERSION].includes(input.version)) throw new Error('Unbekannter Spielstand.');
   const s = structuredClone(input);
   if (s.version === 1) {
     s.version = 2; s.jobIncome = 0;
@@ -904,8 +905,9 @@ export function validateSave(input) {
   if (s.version === 5) { s.version = 6; Work.migrateOperations(s); }
   if (s.version === 6) {
     if (!s.career || !['full', 'part', 'independent'].includes(s.career.job)) throw new Error('Spielstand ist beschädigt.');
-    s.career.development = Personal.personalState(s.jobIncome, s.career.job); s.version = VERSION;
+    s.career.development = Personal.personalState(s.jobIncome, s.career.job); s.version = 7;
   }
+  if (s.version === 7) { Work.migrateOperations(s); s.version = VERSION; }
   const number = (v, min = -1e15, max = 1e15) => typeof v === 'number' && Number.isFinite(v) && v >= min && v <= max;
   const fail = () => { throw new Error('Spielstand ist beschädigt.'); };
   if (!number(s.hour, 0, 1e9) || !Number.isInteger(s.hour) || !number(s.seed, 0, 2 ** 32) || !number(s.serial, 1, 1e9) || !number(s.lastSeen, 0, 1e15) || ![1, 4, 12, 60].includes(s.speed) || typeof s.paused !== 'boolean' || !number(s.remainder, 0, HOUR_MS) || !number(s.salary, 0, 10000) || !number(s.jobIncome, 0, 20000)) fail();
