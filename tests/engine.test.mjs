@@ -92,11 +92,24 @@ test('pause, pacing and clock rollback behave predictably', () => {
   s.paused = false; s.speed = 4; catchUp(s, 66000); assert.equal(s.hour, 4);
   catchUp(s, 0); assert.equal(s.hour, 4); assert.equal(s.lastSeen, 66000);
 });
+test('60x runs one game month per minute identically online and offline and survives save reload', () => {
+  const online = createGame(0); online.speed = 60;
+  const offline = structuredClone(online);
+  for (let second = 1; second <= 60; second++) catchUp(online, second * 1000);
+  catchUp(offline, 60000);
+  assert.equal(online.hour, 720); assert.deepEqual(online, offline);
+  const restored = validateSave(JSON.parse(JSON.stringify(offline)));
+  assert.equal(restored.speed, 60); assert.deepEqual(restored, offline);
+  restored.paused = true; catchUp(restored, 120000); assert.equal(restored.hour, 720);
+});
 test('offline catch-up is bounded and does not repeat on reload', () => {
-  const s = createGame(0), r = catchUp(s, MAX_OFFLINE_MS * 3);
-  assert.equal(r.capped, true); assert.equal(s.hour, 120960);
-  const h = s.hour; catchUp(s, MAX_OFFLINE_MS * 3); assert.equal(s.hour, h);
-  validateSave(s);
+  for (const speed of [1, 60]) {
+    const s = createGame(0); s.speed = speed;
+    const r = catchUp(s, MAX_OFFLINE_MS * 3);
+    assert.equal(r.capped, true); assert.equal(s.hour, 120960);
+    const h = s.hour; catchUp(s, MAX_OFFLINE_MS * 3); assert.equal(s.hour, h);
+    validateSave(s);
+  }
 });
 test('save validation catches broken assets and corrupted policy data', () => {
   const s = createGame(0); assert.deepEqual(validateSave(s), s);

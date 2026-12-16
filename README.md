@@ -74,7 +74,7 @@ Bestehende Spielstände werden auf Schema 6 migriert. Mitarbeiter, echte Fähigk
 
 ## Tempo
 
-Standard: 5 echte Sekunden = 1 Spielstunde, 1 echte Stunde = 1 Spielmonat. 8 Stunden Abwesenheit ergeben 8 Spielmonate. Einstellbar auf 4× und 12×. Pause stoppt auch Offline-Fortschritt.
+Standard: 5 echte Sekunden = 1 Spielstunde, 1 echte Stunde = 1 Spielmonat. 8 Stunden Abwesenheit ergeben 8 Spielmonate. Einstellbar auf 4×, 12× und 60×. Bei 60× entspricht eine echte Minute einem Spielmonat. Pause stoppt auch Offline-Fortschritt.
 
 Beim Öffnen wird dieselbe deterministische Simulation stundenweise nachgeholt, einschließlich Risiken, Monatsabschlüssen und Steuern. Maximal 7 echte Tage beziehungsweise 14 Spieljahre pro Rückkehr. Zusätzliche Zeit verfällt; das Limit steht auch im Spiel. Keine Hintergrundverbindung erforderlich. Gerätezeit wird verwendet; zurückgestellte Uhren erzeugen keinen negativen Fortschritt.
 

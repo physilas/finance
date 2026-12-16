@@ -28,7 +28,7 @@ try {
   const s = createGame(); s.entities.private.cash = 60000;
   foundCompany(s, 'holding'); transfer(s, 'private', 'holding', 45000);
   foundCompany(s, 'bank'); foundCompany(s, 'insurance'); s.insurance.clients = [12, 8, 1]; initialiseOffice(s, 'insurance', true); buyAsset(s, 'holding', 'bund', 10000);
-  s.speed = 12; s.hour = 715; // Cross a month boundary during live interaction.
+  s.speed = 60; s.hour = 715; // Cross a month boundary at maximum speed during live interaction.
   await page.addInitScript(snapshot => {
     snapshot.lastSeen = Date.now(); localStorage.setItem('kapital-save-v1', JSON.stringify(snapshot));
   }, s);
@@ -135,6 +135,23 @@ try {
       assert.ok(await strategyPage.locator('dialog').evaluate(el => el.scrollWidth <= el.clientWidth), 'Sheet fits mobile width');
     }
   };
+  await strategyPage.locator('.clock-main').click();
+  await strategyPage.locator('[data-action="speed"][data-value="60"]').click();
+  assert.equal((await saved()).speed, 60); assert.equal((await saved()).paused, true);
+  assert.ok((await strategyPage.locator('.tempo-option.selected').textContent()).includes('1 Monat / Minute'));
+  await layouts(); await closeSheet();
+  assert.ok((await strategyPage.locator('.clock-main').textContent()).includes('60×'));
+  await strategyPage.locator('.clock-bar [data-action="pause"]').click();
+  assert.ok((await strategyPage.locator('.clock-hint').textContent()).includes('1 Monat ≈ 1 Min.'));
+  await strategyPage.waitForTimeout(1200);
+  await strategyPage.locator('.clock-bar [data-action="pause"]').click();
+  assert.ok((await saved()).hour >= 12, '60x advances twelve game hours each second');
+  await strategyPage.reload();
+  assert.equal((await saved()).speed, 60); assert.equal((await saved()).paused, true);
+  await strategyPage.locator('.clock-main').click();
+  assert.equal(await strategyPage.locator('.tempo-option.selected').getAttribute('data-value'), '60');
+  await closeSheet();
+  console.log('PASS: 60x speed selection, one-minute month label, live pacing, pause, reload persistence and mobile speed controls.');
   await strategyPage.locator('.strategy-card[data-action="private"]').click();
   await strategyPage.locator('#life-goal').selectOption('home');
   await strategyPage.locator('#life-job').selectOption('part');
