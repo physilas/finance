@@ -163,6 +163,6 @@ test('old saves migrate without deleting progress or adding job income', () => {
   const s = createGame(0); s.version = 1; delete s.jobIncome;
   for (const e of Object.values(s.entities)) delete e.founded;
   const migrated = validateSave(s);
-  assert.equal(migrated.version, 8); assert.equal(migrated.jobIncome, 0); near(wealth(migrated), 6000000);
+  assert.equal(migrated.version, 9); assert.equal(migrated.jobIncome, 0); near(wealth(migrated), 6000000);
   assert.ok(Object.values(migrated.entities).every(e => e.founded));
 });

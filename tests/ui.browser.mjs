@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { resolve, extname, sep } from 'node:path';
-import { createGame, foundCompany, transfer, buyAsset, hireEmployee, setWorkAreas, setSupervisor, setManagerPolicy, decideTask, advanceHours, assignTask, takeTask, planCampaign, requestRenewal, validateSave, startPersonalCourse } from '../engine.js';
+import { createGame, foundCompany, transfer, buyAsset, hireEmployee, setWorkAreas, setSupervisor, setManagerPolicy, decideTask, advanceHours, assignTask, takeTask, planCampaign, requestRenewal, validateSave, startPersonalCourse, setDistributionPolicy } from '../engine.js';
 import { initialiseOffice } from '../operations.js';
 
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
@@ -605,6 +605,69 @@ try {
     assert.equal((await save()).career.development.completed, 1); validateSave(await save());
     assert.deepEqual(errors, []); await personalContext.close();
     console.log('PASS: personal career navigation, job requirements, study completion and salary eligibility without losing focus, course payment, job change, part-time pay, mobile layouts and reload persistence.');
+  }
+  {
+    const reportContext = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+    const p = await reportContext.newPage(); p.on('pageerror', error => errors.push(error.message));
+    const snapshot = createGame(); snapshot.entities.private.cash = 1000000;
+    foundCompany(snapshot, 'holding'); transfer(snapshot, 'private', 'holding', 800000);
+    foundCompany(snapshot, 'bank'); foundCompany(snapshot, 'insurance');
+    transfer(snapshot, 'holding', 'bank', 180000); transfer(snapshot, 'holding', 'insurance', 90000);
+    for (const [id, value] of [['bank', 10000], ['insurance', 5000], ['holding', 12000]]) setDistributionPolicy(snapshot, id, { enabled: true, mode: 'fixed', value });
+    advanceHours(snapshot, 720); transfer(snapshot, 'holding', 'private', 1000); snapshot.paused = true;
+    await reportContext.addInitScript(s => {
+      if (!localStorage.getItem('kapital-save-v1')) { s.lastSeen = Date.now(); localStorage.setItem('kapital-save-v1', JSON.stringify(s)); }
+    }, snapshot);
+    await p.goto(`http://127.0.0.1:${server.address().port}/`);
+    await p.locator('nav [data-view="holding"]').click(); await p.locator('main [data-action="report"]').click();
+    const reportRow = label => p.locator('dialog .data-row').filter({ has: p.getByText(label, { exact: true }) }).locator('strong');
+    const checkLayouts = async () => {
+      for (const width of [320, 390, 430]) {
+        await p.setViewportSize({ width, height: 844 });
+        assert.ok(await p.locator('dialog').evaluate(el => el.scrollWidth <= el.clientWidth), `Report fits ${width}px`);
+      }
+    };
+    assert.equal(await p.locator('#sheet-title').textContent(), 'Holding · Bilanz');
+    assert.match(await reportRow('Bank → Holding (netto)').textContent(), /9\.800,00/);
+    assert.match(await reportRow('Versicherung → Holding (netto)').textContent(), /4\.900,00/);
+    assert.match(await reportRow('An Privat ausgeschüttet (netto)').textContent(), /−9\.000,00/);
+    assert.match(await reportRow('Ausschüttungssteuer abgeführt').textContent(), /−3\.000,00/);
+    assert.match(await p.locator('dialog').textContent(), /Brutto ausgeschüttet:.*12\.000,00/s);
+    assert.equal(await p.locator('dialog h2').filter({ hasText: 'Gewinn & Verlust' }).count(), 1);
+    assert.equal(await p.locator('dialog h2').filter({ hasText: 'Vermögen & Verbindlichkeiten' }).count(), 1);
+    const finalCash = await reportRow('Kasse am Monatsende').textContent();
+    await checkLayouts();
+    if (process.env.REPORT_SCREENSHOT) { await p.setViewportSize({ width: 390, height: 844 }); await p.locator('dialog').evaluate(el => { el.scrollTop = 0; }); await p.screenshot({ path: process.env.REPORT_SCREENSHOT }); }
+    await p.locator('.report-periods [data-period="current"]').click();
+    assert.match(await reportRow('An Privat ausgeschüttet (netto)').textContent(), /−750,00/);
+    assert.match(await reportRow('Ausschüttungssteuer abgeführt').textContent(), /−250,00/);
+    await p.locator('.report-owners [data-owner="private"]').click();
+    assert.match(await reportRow('Holding → Privat (netto)').textContent(), /750,00/);
+    await checkLayouts();
+    await p.locator('.report-periods [data-period="last"]').click();
+    assert.match(await reportRow('Holding → Privat (netto)').textContent(), /9\.000,00/);
+    for (const owner of ['bank', 'insurance']) { await p.locator(`.report-owners [data-owner="${owner}"]`).click(); await checkLayouts(); }
+    await p.reload(); await p.locator('nav [data-view="holding"]').click(); await p.locator('main [data-action="report"]').click();
+    assert.equal(await reportRow('Kasse am Monatsende').textContent(), finalCash);
+    await p.locator('dialog [data-action="close"]').click(); await p.locator('nav [data-view="overview"]').click();
+    await p.locator('.strategy-card[data-action="private"]').click();
+    await p.locator('dialog [data-action="report"][data-owner="private"]').click();
+    assert.equal(await p.locator('#sheet-title').textContent(), 'Privat · Bilanz');
+    await reportContext.close();
+
+    const legacyContext = await browser.newContext({ viewport: { width: 320, height: 844 }, isMobile: true, hasTouch: true });
+    const legacy = structuredClone(snapshot); legacy.version = 8; legacy.hour = 800;
+    for (const owner of ['private', 'holding', 'bank', 'insurance']) { delete legacy.report[owner].cashFlow; delete legacy.lastReport.rows[owner].cashFlow; delete legacy.lastReport.rows[owner].balance; }
+    await legacyContext.addInitScript(s => { s.lastSeen = Date.now(); localStorage.setItem('kapital-save-v1', JSON.stringify(s)); }, legacy);
+    const lp = await legacyContext.newPage(); lp.on('pageerror', error => errors.push(error.message));
+    await lp.goto(`http://127.0.0.1:${server.address().port}/`);
+    await lp.locator('nav [data-view="holding"]').click(); await lp.locator('main [data-action="report"]').click();
+    assert.match(await lp.locator('dialog .warning').textContent(), /älteren Abschluss/);
+    await lp.locator('.report-periods [data-period="current"]').click();
+    assert.match(await lp.locator('dialog .warning').textContent(), /erst ab Übernahme/);
+    assert.match(await lp.locator('dialog').textContent(), /noch keine Geldbewegungen/);
+    assert.deepEqual(errors, []); await legacyContext.close();
+    console.log('PASS: distributions, tax and cash reconciliation in all four reports; current and closed periods, private entry, mobile layouts, frozen month-end balances and honest legacy-save migration.');
   }
 } finally {
   if (browser) await browser.close();

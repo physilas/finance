@@ -57,7 +57,7 @@ jobs:
       - name: Prepare the tested app
         run: |
           mkdir _site
-          cp index.html app.js engine.js personal.js operations.js ui.js startup.js style.css sw.js manifest.webmanifest package.json .nojekyll _site/
+          cp index.html app.js engine.js accounting.js personal.js operations.js ui.js startup.js style.css sw.js manifest.webmanifest package.json .nojekyll _site/
           cp -R icons _site/icons
       - uses: actions/upload-pages-artifact@v4
         with:

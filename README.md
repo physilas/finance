@@ -116,6 +116,16 @@ Ist kein geeigneter Mitarbeiter frei, unterbricht ein dem Führungsteam zugeordn
 
 Bank und Versicherung können mehr als 500 aktive Einzelverträge abschließen. Auch größere Bestände werden vollständig gespeichert, beim Laden geprüft und laufend abgerechnet. Bereits vorbereitete Anträge können ohne erneute Bearbeitung fortgesetzt werden, sobald die übrigen Entscheidungs-, Kapital- und Liquiditätsregeln erfüllt sind. Die Vertragsansicht zeigt weiterhin die ersten 60 Verträge und die Gesamtzahl des Bestands.
 
+## Bilanz & Geldflüsse (v1.10)
+
+**Bilanz öffnen** zeigt für Privatvermögen, Holding, Bank und Versicherung drei getrennte Bereiche: Geldflüsse, Gewinn und Verlust sowie Vermögen und Verbindlichkeiten. Du kannst zwischen dem laufenden Monat und dem letzten abgeschlossenen Monat wechseln. Die Privatbilanz ist auch unter **Dein Leben → Bilanz & Geldflüsse öffnen** erreichbar.
+
+Die Geldflussrechnung führt von der Anfangskasse über sämtliche Ein- und Auszahlungen zum Endbestand. Ausschüttungen zeigen den konkreten Kapitalweg, den Nettobetrag beim Empfänger und die separat abgeführte Ausschüttungssteuer; beim Zahlenden steht zusätzlich der Bruttobetrag. Manuelle Überweisungen, regelmäßige Pläne und die Vorstandsautomatik werden erfasst. Ausschüttungen werden nicht noch einmal als Betriebsertrag besteuert.
+
+Kapitalzufuhren, Anlagenkäufe und Verkäufe, Rück- und Endzahlungen, Kreditvergabe und Tilgung, Kundeneinlagen, eigene Darlehen, Gehälter, Gebühren, Steuern und ausgezahlte Schäden erscheinen in den Geldflüssen. Reservebildung, offene Gehälter und Zinsen sowie Marktwertänderungen erklären, weshalb Ergebnis, Kasse und Eigenkapital verschieden sind. Der Bilanzstand des letzten Monats bleibt mit den damals geltenden Marktwerten gespeichert.
+
+Spielstände bis Schema 8 werden auf Schema 9 übernommen. Bestehende Kassen, Ergebnisse und Fortschritte bleiben erhalten. Frühere Geldflüsse lassen sich aus den alten Ergebnisdaten nicht rekonstruieren; die Ansicht kennzeichnet diese Lücke. Im laufenden Monat beginnt die Erfassung ab Übernahme, ab dem nächsten Monat ist der gesamte Zeitraum enthalten.
+
 ## Tempo
 
 Standard: 5 echte Sekunden = 1 Spielstunde, 1 echte Stunde = 1 Spielmonat. 8 Stunden Abwesenheit ergeben 8 Spielmonate. Einstellbar auf 4×, 12× und 60×. Bei 60× entspricht eine echte Minute einem Spielmonat. Pause stoppt auch Offline-Fortschritt.

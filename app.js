@@ -6,6 +6,8 @@ import { LIFE_GOALS, LIFESTYLES, EXECUTIVES, ROLES, BORROWERS, RIVALS, careerSta
 import { DEPARTMENTS, LEVELS, SKILLS, CAREER_SECTORS, COURSES, workAreas, assessEmployee, departmentFor, managerCapacity, reportingChain, officePayroll, campaignForecast, reinsuranceCover, hireEmployee, dismissEmployee, setSupervisor, setWorkAreas, promoteEmployee, trainEmployee, setManagerPolicy, assignTask, takeTask, planCampaign, planInvestment, planReinsurance, taskPreview, decideTask, requestRenewal } from './engine.js';
 import { effectivePremium, releaseTask, setDistributionPolicy, distributionStats, workTaskPriority } from './engine.js';
 import { PERSONAL_SKILLS, PERSONAL_COURSES, personalStats, jobOpportunities, personalCoursePreview, changePersonalJob, startPersonalCourse, negotiatePersonalSalary } from './engine.js';
+import { balanceSheet } from './engine.js';
+import { CASH_FLOWS, cashFlowTotal } from './accounting.js';
 
 const $ = s => document.querySelector(s);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -16,7 +18,7 @@ const eur = (v, digits = 0) => currencies[digits].format(v);
 const compact = v => Math.abs(v) >= 1e6 ? `${numbers[2].format(v / 1e6)} Mio. €` : Math.abs(v) >= 10000 ? `${numbers[0].format(v / 1000)} Tsd. €` : eur(v);
 const pct = (v, digits = 1) => percents[digits].format(v);
 const num = v => numbers[0].format(v);
-const signed = v => `${v >= 0 ? '+' : '−'}${eur(Math.abs(v))}`;
+const signed = (v, digits = 0) => `${v >= 0 ? '+' : '−'}${eur(Math.abs(v), digits)}`;
 const tone = v => v >= 0 ? 'positive' : 'negative';
 const KEY = 'kapital-save-v1';
 let state, view = 'overview', marketOwner = 'holding', marketType = 'bond', portfolioOwner = 'holding';
@@ -392,13 +394,45 @@ function positionSheet(owner, id) {
   const value = assetValue(state, a), fee = a.type === 'bond' ? .002 : a.type === 'property' ? .04 : .08;
   openSheet(esc(a.name), `<div class="sheet-kicker">Im Eigentum: ${NAMES[owner]}</div><div class="panel">${row('Investiert', eur(a.cost))}${row('Aktueller Marktwert', eur(value))}${row('Wertänderung', signed(value - a.cost), tone(value - a.cost))}${row('Verkaufskosten', pct(fee, 1))}${row('Verkaufserlös vor Steuer', eur(value * (1 - fee)))}</div><p class="sheet-note">Realisierte Gewinne werden zum Monatsabschluss besteuert. Laufende Ausschüttungen sind in der Wertänderung nicht enthalten.</p><p class="form-error" role="alert"></p>${button('Position verkaufen', 'sell', 'primary-button', `data-owner="${owner}" data-id="${id}"`)}`);
 }
-function reportSheet(owner = 'holding') {
-  const r = state.lastReport?.rows[owner] || state.report[owner];
+function reportCashFlows(r, balance, previous) {
+  const flow = r.cashFlow;
+  if (!flow) return '<p class="warning">Für diesen älteren Abschluss wurden Geldflüsse noch nicht einzeln gespeichert. Ab der Übernahme werden neue Bewegungen erfasst.</p>';
+  const movement = cashFlowTotal(flow), opening = flow.openingCash ?? balance.cash;
+  const distributed = -(flow.entries.distributionToHolding || 0) - (flow.entries.distributionToPrivate || 0) - (flow.entries.distributionTax || 0);
+  const groups = [
+    ['Laufendes Geschäft', ['operatingIncome', 'investmentIncome', 'jobIncome', 'salaryIncome', 'salaryPaid', 'interest', 'costs', 'tax', 'claimsPaid']],
+    ['Anlagen & Kundengelder', ['assetPurchases', 'assetSales', 'assetRedemptions', 'recoveries', 'loansIssued', 'loanRepayments', 'depositsIn', 'depositsOut']],
+    ['Finanzierung & Ausschüttungen', ['borrowing', 'debtRepayment', 'capitalIn', 'capitalOut', 'distributionFromBank', 'distributionFromInsurance', 'distributionFromHolding', 'distributionToHolding', 'distributionToPrivate', 'distributionTax', 'closure']],
+  ];
+  return `${flow.sinceHour % 720 ? '<p class="warning">Geldflüsse erst ab Übernahme dieses Spielstands erfasst. Der Anfangsbestand gilt ab diesem Zeitpunkt; das Ergebnis umfasst den ganzen Monat.</p>' : ''}
+    <div class="panel report-cash-summary">${row('Kasse am Anfang', eur(opening, 2))}${row('Veränderung der Kasse', signed(movement, 2), tone(movement))}${row(previous ? 'Kasse am Monatsende' : 'Kasse zum angezeigten Stand', eur(balance.cash, 2))}</div>
+    ${groups.map(([title, keys]) => {
+      const active = keys.filter(key => flow.entries[key]);
+      return active.length ? `${section(title)}<div class="panel">${active.map(key => row(CASH_FLOWS[key], signed(flow.entries[key], 2), tone(flow.entries[key]))).join('')}</div>` : '';
+    }).join('')}
+    ${distributed ? `<p class="sheet-note">Brutto ausgeschüttet: <b>${eur(distributed, 2)}</b>. Netto beim Empfänger und abgeführte Ausschüttungssteuer ergeben zusammen diesen Kassenabfluss.</p>` : ''}
+    ${!Object.keys(flow.entries).length ? '<p class="sheet-note">In diesem Zeitraum gab es noch keine Geldbewegungen.</p>' : ''}`;
+}
+function reportBalance(owner, b) {
+  if (!b) return '<p class="sheet-note">Für diesen älteren Abschluss ist kein Bilanzstand gespeichert.</p>';
+  return `<div class="panel">${row('Kasse', eur(b.cash))}${row('Anlagen zum Marktwert', eur(b.investments))}${owner === 'bank' ? row('Kreditforderungen', eur(b.loans)) : ''}${row('Summe Vermögen', eur(b.assets))}${owner === 'bank' ? row('Kundeneinlagen', eur(b.deposits)) : ''}${owner === 'insurance' ? row('Schadenreserven', eur(b.reserves)) : ''}${row('Darlehen & offene Gehälter', eur(b.debt))}${row('Summe Verbindlichkeiten', eur(b.liabilities))}${row('Eigenkapital', signed(b.equity), tone(b.equity))}</div>
+    <p class="sheet-note">${owner === 'holding' ? 'Die Holding zeigt hier ihr eigenes Vermögen; die Töchter stehen in ihren eigenen Bilanzen. ' : ''}Marktwertänderungen offener Anlagen wirken auf das Eigenkapital, ohne Geldfluss und ohne realisierten Gewinn.</p>`;
+}
+function reportSheet(owner = 'holding', period = state.lastReport ? 'last' : 'current') {
+  const previous = period === 'last' && !!state.lastReport;
+  const r = previous ? state.lastReport.rows[owner] : state.report[owner];
+  const balance = previous ? r.balance : balanceSheet(state, owner);
   const profit = r.income + r.investment - r.interest - r.costs - r.losses - r.tax;
-  openSheet(`${NAMES[owner]} · Abschluss`, `<p class="sheet-note">${state.lastReport ? `Letzter abgeschlossener Monat: ${state.lastReport.month}` : 'Laufender Monat · Steuern werden zum Monatsende gebucht.'}</p><div class="panel">${row('Erträge', eur(r.income))}${row('Realisierte Kursgewinne', signed(r.investment))}${row('Zinsaufwand', '−' + eur(r.interest))}${row('Betrieb & Gebühren', '−' + eur(r.costs))}${row('Schäden & Ausfälle', '−' + eur(r.losses))}${row('Steuern', '−' + eur(r.tax))}${row('Ergebnis', signed(profit), tone(profit))}</div><p class="sheet-note">Marktwertänderungen offener Anlagen verändern das Eigenkapital, aber nicht das Betriebsergebnis. Kreditrückzahlungen, Einlagen und Reservenauszahlungen sind keine Erträge oder neuen Kosten.</p>`);
+  openSheet(`${NAMES[owner]} · Bilanz`, `<div class="segmented report-owners" aria-label="Bilanzbereich">${OWNERS.map(id => button(NAMES[id], 'report', id === owner ? 'selected' : '', `data-owner="${id}" data-period="${previous ? 'last' : 'current'}" aria-pressed="${id === owner}"`)).join('')}</div>
+    <div class="segmented report-periods" aria-label="Berichtszeitraum">${button('Laufender Monat', 'report', !previous ? 'selected' : '', `data-owner="${owner}" data-period="current" aria-pressed="${!previous}"`)}${button('Letzter Abschluss', 'report', previous ? 'selected' : '', `data-owner="${owner}" data-period="last" aria-pressed="${previous}" ${state.lastReport ? '' : 'disabled'}`)}</div>
+    <p class="sheet-note">${previous ? `Abgeschlossener Monat ${state.lastReport.month}` : `Laufender Monat ${Math.floor(state.hour / 720) + 1} · Stand: ${dateLabel()}. Monatssteuer noch offen.`}</p>
+    ${section('Geldflüsse')}<p class="sheet-note">Plus erhöht die Kasse, Minus senkt sie. Ausschüttungen sind nach Empfänger und Steuer getrennt.</p>${reportCashFlows(r, balance, previous)}
+    ${section('Gewinn & Verlust')}<div class="panel">${row('Erträge', eur(r.income))}${row('Realisierte Kursgewinne', signed(r.investment))}${row('Zinsaufwand', '−' + eur(r.interest))}${row('Betrieb & Gebühren', '−' + eur(r.costs))}${row('Schäden & Ausfälle', '−' + eur(r.losses))}${row('Steuern inkl. Ausschüttungssteuer', '−' + eur(r.tax))}${row('Ergebnis', signed(profit), tone(profit))}</div>
+    <p class="sheet-note">Ergebnis und Kassenänderung unterscheiden sich: Ausschüttungen und Kapitalzufuhren sind Transfers; nur ihre Steuern belasten das Ergebnis. Anlagenkäufe, Kreditauszahlungen und Tilgungen bewegen die Kasse. Schäden zählen bereits bei Reservierung als Aufwand, ihre spätere Zahlung nicht erneut. Offene Gehälter und Zinsen können Aufwand ohne Zahlung sein.</p>
+    ${section('Vermögen & Verbindlichkeiten')}${reportBalance(owner, balance)}`, '', `report:${owner}:${previous ? 'last' : 'current'}`);
 }
 function settingsSheet() {
-  openSheet('Dein Spiel', `<div class="settings-status"><span class="status-dot ${offlineReady ? '' : 'paused'}"></span><span id="offline-status">${offlineReady ? 'Offline bereit' : 'Offline-Cache wird vorbereitet …'}</span></div><div class="panel">${button('Nach Updates suchen', 'update', 'settings-row', 'id="update-button"')}${button(`Speicherstände <span>3 Plätze ${icon('chevron')}</span>`, 'slots', 'settings-row')}${button(`Spieltempo <span>${state.speed}× ${icon('chevron')}</span>`, 'time', 'settings-row')}${button(`Anleitung <span>${icon('chevron')}</span>`, 'guide', 'settings-row')}${button(`Simulation & Formeln <span>${icon('chevron')}</span>`, 'model', 'settings-row')}${button(`Spielstand exportieren <span>${icon('download')}</span>`, 'export', 'settings-row')}<label class="settings-row file-label">Spielstand importieren <input id="import-file" type="file" accept=".json,application/json">${icon('plus')}</label>${button(`Neues Spiel <span>${icon('chevron')}</span>`, 'reset', 'settings-row danger')}</div><p class="sheet-note">Updates werden mit Internet beim Start automatisch gesucht. Neue Versionen installierst du per Knopfdruck; dein Spielstand bleibt erhalten.</p><p class="sheet-note">Alles bleibt auf diesem Gerät. Regelmäßig ein Backup exportieren: Das Löschen von Website-Daten entfernt auch den Spielstand.</p><p class="version">KAPITAL · v1.9.2 · deine Regeln, dein Kapital.</p>`);
+  openSheet('Dein Spiel', `<div class="settings-status"><span class="status-dot ${offlineReady ? '' : 'paused'}"></span><span id="offline-status">${offlineReady ? 'Offline bereit' : 'Offline-Cache wird vorbereitet …'}</span></div><div class="panel">${button('Nach Updates suchen', 'update', 'settings-row', 'id="update-button"')}${button(`Speicherstände <span>3 Plätze ${icon('chevron')}</span>`, 'slots', 'settings-row')}${button(`Spieltempo <span>${state.speed}× ${icon('chevron')}</span>`, 'time', 'settings-row')}${button(`Anleitung <span>${icon('chevron')}</span>`, 'guide', 'settings-row')}${button(`Simulation & Formeln <span>${icon('chevron')}</span>`, 'model', 'settings-row')}${button(`Spielstand exportieren <span>${icon('download')}</span>`, 'export', 'settings-row')}<label class="settings-row file-label">Spielstand importieren <input id="import-file" type="file" accept=".json,application/json">${icon('plus')}</label>${button(`Neues Spiel <span>${icon('chevron')}</span>`, 'reset', 'settings-row danger')}</div><p class="sheet-note">Updates werden mit Internet beim Start automatisch gesucht. Neue Versionen installierst du per Knopfdruck; dein Spielstand bleibt erhalten.</p><p class="sheet-note">Alles bleibt auf diesem Gerät. Regelmäßig ein Backup exportieren: Das Löschen von Website-Daten entfernt auch den Spielstand.</p><p class="version">KAPITAL · v1.10.0 · deine Regeln, dein Kapital.</p>`);
   refreshUpdateControls();
 }
 function refreshUpdateControls() {
@@ -797,6 +831,7 @@ function privateSheet() {
   const milestoneLabels = { founder: 'Holding gegründet', banker: 'Bank gegründet', team: 'Führungsteam aufgebaut', runway: 'Sechs Monate Sicherheit', independent: 'Job aufgegeben', home: 'Eigenes Zuhause', freedom: 'Finanziell unabhängig', qualification: 'Erste persönliche Fortbildung', jobChange: 'Erster Karriereschritt', payRise: 'Erste Gehaltserhöhung' };
   openSheet('Dein Leben', `<div class="balance-value">${eur(equity(state, 'private'))}</div><p class="sheet-note">Dein Kapital soll dir Freiheit ermöglichen. Ausschüttungen und tatsächlich gezahltes Holdinggehalt verbinden den Konzernerfolg mit deinem Privatleben.</p>
     <div class="panel">${row('Private Kasse', eur(state.entities.private.cash))}${row('Lebenshaltung / Monat', eur(life.costs))}${row('Reserve ohne Einkommen', `${numbers[1].format(life.runway)} Monate`)}${row('Eigenes Einkommen / Monat', eur(life.independentIncome))}${row('Aktuelles Jobeinkommen / Monat', eur(state.jobIncome))}</div>
+    ${button('Bilanz & Geldflüsse öffnen', 'report', 'soft-button full', 'data-owner="private"')}
     <p class="sheet-note">Eigenes Einkommen: Durchschnitt der letzten ${state.career.incomeHistory.length || 0} abgeschlossenen Monate aus Anlagen, Holdinggehalt und Netto-Ausschüttungen nach gebuchter Einkommensteuer. Job und Anlagenverkäufe zählen nicht. Das ist ein Rückblick, keine Einkommensgarantie.</p>
     ${section('Beruf & Gehalt')}<button class="strategy-card personal-entry" data-action="personal"><span class="eyebrow">Deine persönliche Entwicklung</span><strong>${personal.job.name} · ${eur(state.jobIncome)}/Mon.</strong><span>Stelle wechseln, Fähigkeiten entwickeln und mehr Gehalt verhandeln ${icon('arrow')}</span></button>
     ${section('Dein nächstes Ziel')}<form id="life-form" class="strategy-form">
@@ -1010,7 +1045,7 @@ document.addEventListener('click', async event => {
     else if (action === 'decide-credit') commitStrategy(() => decideApplication(state, +id, el.dataset.mode), boardSheet);
     else if (action === 'resolve-crisis') commitStrategy(() => resolveCreditCrisis(state, +id, el.dataset.choice), boardSheet);
     else if (action === 'repay-funding') commitStrategy(() => repayFunding(state, +id), fundingSheet);
-    else if (action === 'report') reportSheet(owner);
+    else if (action === 'report') reportSheet(owner, el.dataset.period);
     else if (action === 'journal') openSheet('Journal', `<div class="panel">${state.log.map(logRow).join('')}</div>`);
     else if (action === 'offline') offlineSheet();
     else if (action === 'dismiss-offline') { offline = null; $('#sheet').close(); render(); }

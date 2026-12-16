@@ -1,4 +1,5 @@
 // Company work, individual contracts and a delegatable organisation. No browser dependencies.
+import { moveCash } from './accounting.js';
 export const DEPARTMENTS = { contracts: 'Verträge abschließen', marketing: 'Kunden gewinnen', claims: 'Schadensprüfung', payouts: 'Schadensauszahlung', investments: 'Investments', reinsurance: 'Rückversicherung', support: 'Kundensupport', mixed: 'Gemischtes Team', all: 'Geschäftsführung' };
 export const workAreas = owner => owner === 'insurance' ? ['contracts', 'marketing', 'claims', 'payouts', 'investments', 'reinsurance', 'support'] : ['contracts', 'marketing', 'investments', 'support'];
 export const LEVELS = { employee: 'Mitarbeiter', lead: 'Teamleitung', director: 'Geschäftsleitung' };
@@ -117,7 +118,7 @@ function office(s, owner) {
   return s.operations.companies[owner];
 }
 export function officePayroll(s, owner) { return sum(s.operations.companies[owner].staff, e => e.salary); }
-function charge(s, owner, amount, kind = 'costs') { s.entities[owner].cash -= amount; s.report[owner][kind] += amount; }
+function charge(s, owner, amount, kind = 'costs') { moveCash(s, owner, kind, -amount); s.report[owner][kind] += amount; }
 function candidate(s, owner, department, rank) {
   const expertise = Math.round(35 + random(s) * 35), sales = Math.round(30 + random(s) * 45);
   const leadership = Math.round((rank === 'director' ? 65 : rank === 'lead' ? 40 : 15) + random(s) * 20);
@@ -526,7 +527,7 @@ export function decideTask(s, owner, id, choice, values = {}, context, automatic
     newTask(s, owner, 'claim_pay', { name: claim.name, claimId: claim.id });
   } else if (task.kind === 'claim_pay') {
     const claim = c.claims.find(x => x.id === task.claimId);
-    s.entities.insurance.cash -= claim.amount; s.insurance.reserves = Math.max(0, s.insurance.reserves - claim.amount); claim.status = 'paid';
+    moveCash(s, 'insurance', 'claimsPaid', -claim.amount); s.insurance.reserves = Math.max(0, s.insurance.reserves - claim.amount); claim.status = 'paid';
   } else if (task.kind === 'investment') {
     context.buyAsset(s, owner, task.offerId, task.face);
   } else if (task.kind === 'asset_sale') {
@@ -544,10 +545,10 @@ export function decideTask(s, owner, id, choice, values = {}, context, automatic
     if (task.contractId) c.contracts = c.contracts.map(x => x.id === task.contractId ? contract : x);
     else { c.contracts.push(contract); s.insurance.clients[task.line]++; }
   } else if (task.kind === 'account') {
-    s.bank.deposits += task.amount; s.entities.bank.cash += task.amount; s.bank.clients = s.bank.deposits / 5000;
+    s.bank.deposits += task.amount; moveCash(s, 'bank', 'depositsIn', task.amount); s.bank.clients = s.bank.deposits / 5000;
     c.contracts.push({ id: task.id, kind: 'account', name: task.name, amount: task.amount, rate: preview.rate, status: 'active', created: s.hour });
   } else if (task.kind === 'loan') {
-    s.entities.bank.cash -= task.amount; s.entities.bank.cash += task.amount * .006; s.report.bank.income += task.amount * .006;
+    moveCash(s, 'bank', 'loansIssued', -task.amount); moveCash(s, 'bank', 'operatingIncome', task.amount * .006); s.report.bank.income += task.amount * .006;
     s.bank.loans.push({ amount: task.amount, rate: preview.rate, pd: preview.pd, weight: preview.weight, remaining: task.term * MONTH, vintage: Math.floor(s.hour / MONTH), collateral: preview.collateral, operationId: task.id });
     c.contracts.push({ id: task.id, kind: 'loan', name: task.name, amount: task.amount, rate: preview.rate, status: 'active', created: s.hour });
   }
