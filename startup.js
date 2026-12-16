@@ -42,15 +42,20 @@ export function hideLoading() {
 }
 export function showStartupError(error) {
   console.error('KAPITAL konnte nicht geöffnet werden:', error);
+  window.dispatchEvent(new Event('kapital-error'));
+  const sheet = document.querySelector('#sheet');
+  if (sheet?.open) sheet.close();
   clearTimeout(recoveryTimer);
   boot.hidden = false;
   progress.hidden = true;
-  status.textContent = 'Dein Spiel konnte nicht geöffnet werden. Sichere deinen Spielstand und versuche es erneut mit Internetverbindung.';
+  status.textContent = 'Dein Spiel konnte nicht geöffnet werden. Sichere deinen Spielstand und suche mit Internetverbindung nach einem Update.';
   recovery.hidden = false;
   openPaused = null;
   paused.hidden = true;
 }
 paused.addEventListener('click', () => openPaused?.());
+window.addEventListener('error', event => { if (event.error) showStartupError(event.error); });
+window.addEventListener('unhandledrejection', event => showStartupError(event.reason));
 
 showLoading();
 void import('./app.js').catch(showStartupError);

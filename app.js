@@ -26,6 +26,7 @@ const liveRenderer = createLiveRenderer(refreshLiveView);
 let updateRegistration = null, registrationPromise = null, updateCheck = null, updateStatus = 'idle', lastUpdateCheck = 0;
 let applyingUpdate = false, reloadNeeded = false;
 let synchronizing = false, resumePromise = null, startupFailed = false;
+window.addEventListener('kapital-error', () => { startupFailed = true; });
 const watchedWorkers = new WeakSet();
 const icons = {
   overview: '<path d="M3 10 12 3l9 7v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z"/>',
@@ -397,7 +398,7 @@ function reportSheet(owner = 'holding') {
   openSheet(`${NAMES[owner]} · Abschluss`, `<p class="sheet-note">${state.lastReport ? `Letzter abgeschlossener Monat: ${state.lastReport.month}` : 'Laufender Monat · Steuern werden zum Monatsende gebucht.'}</p><div class="panel">${row('Erträge', eur(r.income))}${row('Realisierte Kursgewinne', signed(r.investment))}${row('Zinsaufwand', '−' + eur(r.interest))}${row('Betrieb & Gebühren', '−' + eur(r.costs))}${row('Schäden & Ausfälle', '−' + eur(r.losses))}${row('Steuern', '−' + eur(r.tax))}${row('Ergebnis', signed(profit), tone(profit))}</div><p class="sheet-note">Marktwertänderungen offener Anlagen verändern das Eigenkapital, aber nicht das Betriebsergebnis. Kreditrückzahlungen, Einlagen und Reservenauszahlungen sind keine Erträge oder neuen Kosten.</p>`);
 }
 function settingsSheet() {
-  openSheet('Dein Spiel', `<div class="settings-status"><span class="status-dot ${offlineReady ? '' : 'paused'}"></span><span id="offline-status">${offlineReady ? 'Offline bereit' : 'Offline-Cache wird vorbereitet …'}</span></div><div class="panel">${button('Nach Updates suchen', 'update', 'settings-row', 'id="update-button"')}${button(`Speicherstände <span>3 Plätze ${icon('chevron')}</span>`, 'slots', 'settings-row')}${button(`Spieltempo <span>${state.speed}× ${icon('chevron')}</span>`, 'time', 'settings-row')}${button(`Anleitung <span>${icon('chevron')}</span>`, 'guide', 'settings-row')}${button(`Simulation & Formeln <span>${icon('chevron')}</span>`, 'model', 'settings-row')}${button(`Spielstand exportieren <span>${icon('download')}</span>`, 'export', 'settings-row')}<label class="settings-row file-label">Spielstand importieren <input id="import-file" type="file" accept=".json,application/json">${icon('plus')}</label>${button(`Neues Spiel <span>${icon('chevron')}</span>`, 'reset', 'settings-row danger')}</div><p class="sheet-note">Updates werden mit Internet beim Start automatisch gesucht. Neue Versionen installierst du per Knopfdruck; dein Spielstand bleibt erhalten.</p><p class="sheet-note">Alles bleibt auf diesem Gerät. Regelmäßig ein Backup exportieren: Das Löschen von Website-Daten entfernt auch den Spielstand.</p><p class="version">KAPITAL · v1.8.1 · deine Regeln, dein Kapital.</p>`);
+  openSheet('Dein Spiel', `<div class="settings-status"><span class="status-dot ${offlineReady ? '' : 'paused'}"></span><span id="offline-status">${offlineReady ? 'Offline bereit' : 'Offline-Cache wird vorbereitet …'}</span></div><div class="panel">${button('Nach Updates suchen', 'update', 'settings-row', 'id="update-button"')}${button(`Speicherstände <span>3 Plätze ${icon('chevron')}</span>`, 'slots', 'settings-row')}${button(`Spieltempo <span>${state.speed}× ${icon('chevron')}</span>`, 'time', 'settings-row')}${button(`Anleitung <span>${icon('chevron')}</span>`, 'guide', 'settings-row')}${button(`Simulation & Formeln <span>${icon('chevron')}</span>`, 'model', 'settings-row')}${button(`Spielstand exportieren <span>${icon('download')}</span>`, 'export', 'settings-row')}<label class="settings-row file-label">Spielstand importieren <input id="import-file" type="file" accept=".json,application/json">${icon('plus')}</label>${button(`Neues Spiel <span>${icon('chevron')}</span>`, 'reset', 'settings-row danger')}</div><p class="sheet-note">Updates werden mit Internet beim Start automatisch gesucht. Neue Versionen installierst du per Knopfdruck; dein Spielstand bleibt erhalten.</p><p class="sheet-note">Alles bleibt auf diesem Gerät. Regelmäßig ein Backup exportieren: Das Löschen von Website-Daten entfernt auch den Spielstand.</p><p class="version">KAPITAL · v1.8.2 · deine Regeln, dein Kapital.</p>`);
   refreshUpdateControls();
 }
 function refreshUpdateControls() {
@@ -454,6 +455,12 @@ function waitForWorker(worker, untilActive = false) {
     worker.addEventListener('statechange', changed); changed();
   });
 }
+function updateDeadline(promise) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('Update-Prüfung dauert zu lange. Bitte erneut versuchen.')), 25000);
+    Promise.resolve(promise).then(resolve, reject).finally(() => clearTimeout(timer));
+  });
+}
 async function checkForUpdates({ manual = false, force = false } = {}) {
   if (!('serviceWorker' in navigator)) { updateStatus = 'unsupported'; refreshUpdateControls(); return; }
   if (!navigator.onLine) { updateStatus = 'offline'; refreshUpdateControls(); if (manual) toast('Offline · Updates benötigen Internet.'); return; }
@@ -462,14 +469,14 @@ async function checkForUpdates({ manual = false, force = false } = {}) {
   updateCheck = (async () => {
     updateStatus = 'checking'; refreshUpdateControls();
     try {
-      await registrationPromise;
-      const registration = updateRegistration || bindRegistration(await navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }));
+      await updateDeadline(registrationPromise);
+      const registration = updateRegistration || bindRegistration(await updateDeadline(navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' })));
       const installing = registration.installing || (!registration.active && registration.waiting);
       // On the first launch, wait for activation too; every wait has a timeout.
       if (installing) await waitForWorker(installing, !registration.active);
       if (!registration.active) throw new Error('Noch keine Offline-Version verfügbar.');
       if (!registration.waiting && !reloadNeeded) {
-        await registration.update();
+        await updateDeadline(registration.update());
         if (registration.installing) { watchWorker(registration.installing); await waitForWorker(registration.installing); }
       }
       if (registration.waiting) announceUpdate(registration.waiting);
@@ -482,18 +489,28 @@ async function checkForUpdates({ manual = false, force = false } = {}) {
   })();
   return updateCheck;
 }
-function installUpdate() {
+async function installUpdate() {
   if (applyingUpdate) return;
   if (!pendingUpdate && !reloadNeeded) { void checkForUpdates({ manual: true, force: true }); return; }
   moveTime(); save();
   if (storageError) { toast('Bitte zuerst den Spielstand exportieren. Speichern ist derzeit nicht möglich.'); return; }
   applyingUpdate = true; refreshUpdateControls();
   if (reloadNeeded) { location.reload(); return; }
-  try { pendingUpdate.postMessage({ type: 'SKIP_WAITING' }); }
-  catch { applyingUpdate = false; updateStatus = 'error'; refreshUpdateControls(); toast('Update fehlgeschlagen. Bitte erneut versuchen.'); return; }
-  setTimeout(() => {
-    if (applyingUpdate) { applyingUpdate = false; refreshUpdateControls(); toast('Update dauert länger. Bitte erneut versuchen.'); }
-  }, 10000);
+  try {
+    const worker = pendingUpdate;
+    worker.postMessage({ type: 'SKIP_WAITING' });
+    // Safari may delay controllerchange. The worker's own activation is also
+    // sufficient to reload; do not depend on just one event to finish updating.
+    await waitForWorker(worker, true);
+    moveTime(); save();
+    if (storageError) throw new Error('Bitte zuerst den Spielstand exportieren.');
+    location.reload();
+  } catch {
+    applyingUpdate = false;
+    reloadNeeded = pendingUpdate?.state === 'activated';
+    updateStatus = 'error'; refreshUpdateControls();
+    toast(storageError ? 'Bitte zuerst den Spielstand exportieren.' : 'Update fehlgeschlagen oder dauert zu lange. Bitte erneut versuchen.');
+  }
 }
 function readSlot(index) {
   const raw = localStorage.getItem(`kapital-slot-${index}`);
@@ -1180,20 +1197,17 @@ window.addEventListener('pagehide', save);
 window.addEventListener('pageshow', event => { if (event.persisted) { if (!startupFailed) void resumeGame(); void checkForUpdates(); } });
 window.addEventListener('online', () => { void checkForUpdates({ force: true }); });
 window.addEventListener('offline', () => { updateStatus = 'offline'; refreshUpdateControls(); });
-await resumeGame();
-// Safari's gesture events also fire on iOS versions that ignore viewport zoom limits.
-document.addEventListener('gesturestart', event => event.preventDefault(), { passive: false });
-document.addEventListener('gesturechange', event => event.preventDefault(), { passive: false });
-setInterval(liveUpdate, 1000);
 if ('serviceWorker' in navigator) {
-  let reloading = false, hadController = !!navigator.serviceWorker.controller;
+  let hadController = !!navigator.serviceWorker.controller;
   navigator.serviceWorker.addEventListener('controllerchange', () => {
     offlineReady = true;
-    if (applyingUpdate && !reloading) { reloading = true; location.reload(); }
-    else if (hadController) { reloadNeeded = true; updateStatus = 'available'; refreshUpdateControls(); toast('Update bereit · in Einstellungen installieren.'); }
+    if (!applyingUpdate && hadController) { reloadNeeded = true; updateStatus = 'available'; refreshUpdateControls(); toast('Update bereit · in Einstellungen installieren.'); }
     hadController = true;
   });
-  registrationPromise = navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).then(bindRegistration).catch(async () => {
+  registrationPromise = Promise.resolve(window.kapitalWorkerRegistration).then(registration => {
+    if (!registration) return navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' });
+    return registration;
+  }).then(bindRegistration).catch(async () => {
     const existing = await navigator.serviceWorker.getRegistration('./');
     if (existing) return bindRegistration(existing);
     updateStatus = navigator.onLine ? 'error' : 'offline'; refreshUpdateControls();
@@ -1203,3 +1217,8 @@ if ('serviceWorker' in navigator) {
     if (navigator.storage?.persist) navigator.storage.persist().catch(() => {});
   }).catch(() => { updateStatus = 'error'; refreshUpdateControls(); });
 } else { updateStatus = 'unsupported'; }
+await resumeGame();
+// Safari's gesture events also fire on iOS versions that ignore viewport zoom limits.
+document.addEventListener('gesturestart', event => event.preventDefault(), { passive: false });
+document.addEventListener('gesturechange', event => event.preventDefault(), { passive: false });
+setInterval(liveUpdate, 1000);

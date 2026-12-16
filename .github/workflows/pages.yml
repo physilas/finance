@@ -1,0 +1,78 @@
+name: Test and publish KAPITAL
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+      - name: Model and simulation tests
+        run: npm test
+      - name: Install browser test tools
+        run: npm install --no-save --package-lock=false --ignore-scripts playwright@1.62.1
+      - name: Install Chromium and WebKit
+        run: npx playwright install --with-deps chromium webkit
+      - name: Chromium startup, recovery and updates
+        run: |
+          npm run test:startup
+          npm run test:browser
+      - name: Mobile interface and saved games
+        run: npm run test:ui
+      - name: WebKit startup and saved games
+        run: npm run test:startup
+        env:
+          STARTUP_WEBKIT: '1'
+      - name: WebKit updates and recovery
+        run: npm run test:browser
+        env:
+          TEST_WEBKIT: '1'
+
+  build:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: read
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/configure-pages@v5
+      - name: Prepare the tested app
+        run: |
+          mkdir _site
+          cp index.html app.js engine.js personal.js operations.js ui.js startup.js style.css sw.js manifest.webmanifest package.json .nojekyll _site/
+          cp -R icons _site/icons
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Publish the tested app
+        id: deployment
+        uses: actions/deploy-pages@v4

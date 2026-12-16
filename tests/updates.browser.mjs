@@ -4,11 +4,12 @@ import http from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { resolve, extname, sep } from 'node:path';
 
-const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
+const { chromium, webkit } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const root = resolve(import.meta.dirname, '..');
-let release = 1, brokenRelease = false, checks = 0;
+let release = 1, brokenRelease = false, checks = 0, originUnavailable = false;
 const server = http.createServer(async (req, res) => {
   try {
+    if (originUnavailable) { req.socket.destroy(); return; }
     const url = new URL(req.url, 'http://localhost');
     if (!url.pathname.startsWith('/finance/')) { res.writeHead(404); return res.end(); }
     const pathname = url.pathname.slice('/finance'.length);
@@ -19,8 +20,10 @@ const server = http.createServer(async (req, res) => {
     if (pathname === '/sw.js') {
       checks++;
       data = data.toString().replace(/const CACHE = PREFIX \+ '[^']+';/, `const CACHE = PREFIX + 'test-${release}';`);
+      if (release === 10) data = data.replace('const cache = await caches.open(CACHE);', 'const cache = await Promise.reject(new Error("Simulated Cache Storage failure"));');
     }
-    if (pathname === '/app.js') data = data.toString().replace(/KAPITAL · v[\d.]+ ·/, `KAPITAL · test-${release} ·`);
+    if (pathname === '/app.js') data = `if (localStorage.getItem('kapital-test-freeze') === '${release}') await new Promise(() => {});\n` + data.toString().replace(/KAPITAL · v[\d.]+ ·/, `KAPITAL · test-${release} ·`);
+    if (pathname === '/startup.js' && release === 8) data = 'throw new Error("Simulated broken startup module");';
     const type = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.webmanifest': 'application/manifest+json' }[extname(file)];
     // Long asset caching proves that the new worker really fetches fresh app files.
     res.writeHead(200, { 'Content-Type': type || 'application/octet-stream', 'Cache-Control': pathname === '/sw.js' ? 'no-cache' : 'public,max-age=3600' });
@@ -31,10 +34,26 @@ await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const address = `http://127.0.0.1:${server.address().port}/finance/`;
 let browser;
 try {
-  browser = await chromium.launch({ headless: true, ...(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : {}) });
+  const type = process.env.TEST_WEBKIT ? webkit : chromium;
+  browser = await type.launch({ headless: true, ...(!process.env.TEST_WEBKIT && process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : {}) });
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   context.setDefaultTimeout(15000);
+  if (process.env.TEST_WEBKIT) await context.addInitScript(() => {
+    Object.defineProperty(navigator, 'onLine', { configurable: true, value: localStorage.getItem('kapital-test-offline') !== 'yes' });
+  });
   let page = await context.newPage();
+  // Playwright WebKit's setOffline rejects even literal SW responses (#42775).
+  // Test real origin failure instead, and separately deliver the connectivity
+  // state/events that the app receives when a device loses its connection.
+  const setOffline = async offline => {
+    if (!process.env.TEST_WEBKIT) return context.setOffline(offline);
+    originUnavailable = offline;
+    await page.evaluate(offline => {
+      localStorage.setItem('kapital-test-offline', offline ? 'yes' : 'no');
+      Object.defineProperty(navigator, 'onLine', { configurable: true, value: !offline });
+      window.dispatchEvent(new Event(offline ? 'offline' : 'online'));
+    }, offline);
+  };
   const errors = [];
   const observe = p => p.on('pageerror', e => errors.push(e.message));
   observe(page);
@@ -42,11 +61,18 @@ try {
   const close = () => page.locator('dialog [data-action="close"]').click();
   const status = async text => {
     try { await page.waitForFunction(value => document.querySelector('#update-button')?.textContent.includes(value), text); }
-    catch (error) { console.error('Update button:', await page.locator('#update-button').textContent()); throw error; }
+    catch (error) {
+      console.error('Update state:', await page.evaluate(() => ({ button: document.querySelector('#update-button')?.textContent, boot: document.querySelector('#boot')?.hidden, status: document.querySelector('#boot-status')?.textContent, sheet: document.querySelector('#sheet-title')?.textContent })));
+      throw error;
+    }
   };
   const snapshot = () => page.evaluate(() => JSON.parse(localStorage.getItem('kapital-save-v1')));
   const apply = async expected => {
-    await Promise.all([page.waitForNavigation({ waitUntil: 'domcontentloaded' }), page.locator('#update-button').click()]);
+    try { await Promise.all([page.waitForNavigation({ waitUntil: 'domcontentloaded' }), page.locator('#update-button').click()]); }
+    catch (error) {
+      console.error('Apply state:', await page.evaluate(() => ({ url: location.href, button: document.querySelector('#update-button')?.textContent, status: document.querySelector('#boot-status')?.textContent, body: document.body.innerText.slice(0, 700) })).catch(() => null));
+      throw error;
+    }
     await page.waitForSelector('.hero-value'); await settings();
     assert.ok((await page.locator('.version').textContent()).includes(`test-${expected}`));
   };
@@ -64,17 +90,17 @@ try {
   const originalSlot = await page.evaluate(() => localStorage.getItem('kapital-slot-1'));
   await close(); await settings();
 
-  await context.setOffline(true); await status('Offline');
+  await setOffline(true); await status('Offline');
   const beforeOffline = checks;
   await page.locator('#update-button').click();
   assert.equal(checks, beforeOffline, 'offline clicks do not start network checks');
   assert.ok((await page.locator('#toast').textContent()).includes('Offline'));
 
   release = 2;
-  await context.setOffline(false); await status('Spielstand bleibt');
+  await setOffline(false); await status('Spielstand bleibt');
   console.log('PASS: automatic reconnect check');
   assert.ok((await page.locator('.version').textContent()).includes('test-1'), 'update waits for the player');
-  await context.setOffline(true);
+  await setOffline(true);
   await apply(2); // A completely cached update can be installed without Internet.
   console.log('PASS: cached update installed offline');
   let restored = await snapshot();
@@ -82,9 +108,9 @@ try {
   assert.equal(await page.evaluate(() => localStorage.getItem('kapital-slot-1')), originalSlot);
 
   // A new launch must discover an update even though navigation uses the old cached shell.
-  await page.close(); release = 3;
+  await setOffline(false); await page.close(); release = 3;
   const beforeStartup = checks;
-  await context.setOffline(false); page = await context.newPage(); observe(page);
+  page = await context.newPage(); observe(page);
   await page.goto(address); await settings(); await status('Spielstand bleibt');
   assert.ok(checks > beforeStartup); await apply(3); await status('Aktuell');
 
@@ -96,9 +122,9 @@ try {
   release = 4; brokenRelease = true;
   await page.locator('#update-button').click(); await status('Erneut versuchen');
   assert.ok((await page.locator('.version').textContent()).includes('test-3'));
-  await context.setOffline(true); await page.reload(); await page.waitForSelector('.hero-value');
+  await setOffline(true); await page.reload(); await page.waitForSelector('.hero-value');
   restored = await snapshot(); assert.deepEqual(restored.entities, original.entities);
-  brokenRelease = false; await settings(); await context.setOffline(false); await status('Spielstand bleibt');
+  brokenRelease = false; await settings(); await setOffline(false); await status('Spielstand bleibt');
   await apply(4);
   // Resume after the one-minute throttle, without waiting a real minute in the test.
   release = 5; const beforeResume = checks;
@@ -111,22 +137,101 @@ try {
   await apply(5);
   assert.equal(await page.evaluate(() => localStorage.getItem('kapital-slot-1')), originalSlot);
 
+  await status('Aktuell');
+  await page.evaluate(() => {
+    window.originalUpdate = ServiceWorkerRegistration.prototype.update;
+    ServiceWorkerRegistration.prototype.update = () => new Promise(() => {});
+    window.originalTimeout = window.setTimeout;
+    window.setTimeout = (fn, ms, ...args) => window.originalTimeout(fn, ms === 25000 ? 50 : ms, ...args);
+  });
+  await page.locator('#update-button').click(); await status('Erneut versuchen');
+  assert.equal(await page.locator('#update-button').isDisabled(), false);
+  await page.evaluate(() => {
+    ServiceWorkerRegistration.prototype.update = window.originalUpdate;
+    window.setTimeout = window.originalTimeout;
+  });
+  await page.locator('#update-button').click(); await status('Aktuell');
+  console.log('PASS: a stalled network update times out, restores the button and permits another check.');
+
+  release = 6;
+  await page.evaluate(() => navigator.serviceWorker.addEventListener('controllerchange', event => {
+    localStorage.setItem('kapital-test-controller-blocked', 'yes');
+    event.stopImmediatePropagation();
+  }, { capture: true }));
+  await page.locator('#update-button').click(); await status('Spielstand bleibt'); await apply(6);
+  assert.equal(await page.evaluate(() => localStorage.getItem('kapital-test-controller-blocked')), 'yes');
+  console.log('PASS: installation completes and reloads even when controllerchange never reaches the app.');
+
+  // Freeze the cached game before its first line of normal startup code. The
+  // independent HTML bootstrap must still find and install a healthy release.
+  await page.addInitScript(() => {
+    const original = window.setTimeout;
+    window.setTimeout = (fn, ms, ...args) => original(fn, ms === 10000 ? 30 : ms, ...args);
+  });
+  await page.evaluate(() => localStorage.setItem('kapital-test-freeze', '6'));
+  release = 7;
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.waitForSelector('#boot-recovery:not([hidden])');
+  assert.equal(await page.locator('.hero-value').count(), 0);
+  assert.deepEqual((await snapshot()).entities, original.entities);
+  await page.evaluate(() => navigator.serviceWorker.addEventListener('controllerchange', event => event.stopImmediatePropagation(), { capture: true }));
+  await Promise.all([page.waitForNavigation(), page.locator('#boot-update').click()]);
+  await page.waitForSelector('.hero-value'); await settings();
+  assert.match(await page.locator('.version').textContent(), /test-7/);
+  assert.equal(await page.evaluate(() => localStorage.getItem('kapital-slot-1')), originalSlot);
+  console.log('PASS: a frozen cached game can update and recover before game initialization, without changing saves or slots.');
+
+  release = 8;
+  await page.locator('#update-button').click(); await status('Spielstand bleibt');
+  await Promise.all([page.waitForNavigation(), page.locator('#update-button').click()]);
+  await page.waitForSelector('#boot-recovery:not([hidden])');
+  assert.equal(await page.locator('.hero-value').count(), 0);
+  release = 9;
+  await Promise.all([page.waitForNavigation(), page.locator('#boot-update').click()]);
+  await page.waitForSelector('.hero-value'); await settings();
+  assert.match(await page.locator('.version').textContent(), /test-9/);
+  assert.deepEqual((await snapshot()).entities, original.entities);
+  assert.equal(await page.evaluate(() => localStorage.getItem('kapital-slot-1')), originalSlot);
+  console.log('PASS: a broken startup module can install a healthy update using only the HTML recovery controls.');
+
+  // Partial eviction must rebuild the whole shell, including the missing module.
+  await page.evaluate(async () => {
+    const name = (await caches.keys()).find(name => name.endsWith('test-9'));
+    await (await caches.open(name)).delete(new URL('./engine.js', location.href));
+  });
+  await page.reload(); await page.waitForSelector('.hero-value');
+  assert.equal(await page.evaluate(async () => {
+    const name = (await caches.keys()).find(name => name.endsWith('test-9'));
+    return !!await (await caches.open(name)).match(new URL('./engine.js', location.href));
+  }), true);
+  console.log('PASS: partial cache eviction restores missing modules before the game starts.');
+
   // iOS may evict the shell without removing the active service worker or saves.
   await page.evaluate(async () => {
     for (const name of await caches.keys()) await caches.delete(name);
   });
-  await context.setOffline(true); await page.reload();
+  await setOffline(true); await page.reload();
   assert.match(await page.locator('body').textContent(), /Offline-Dateien fehlen/);
   assert.equal(await page.evaluate(() => localStorage.getItem('kapital-slot-1')), originalSlot);
-  await context.setOffline(false); await page.getByRole('button', { name: 'Erneut laden' }).click();
+  await setOffline(false); await page.getByRole('button', { name: 'Erneut laden' }).click();
   await page.waitForSelector('.hero-value');
   restored = await snapshot(); assert.deepEqual(restored.entities, original.entities);
   assert.equal(await page.evaluate(() => localStorage.getItem('kapital-slot-1')), originalSlot);
-  await context.setOffline(true); await page.reload(); await page.waitForSelector('.hero-value');
+  await setOffline(true); await page.reload(); await page.waitForSelector('.hero-value');
   restored = await snapshot(); assert.deepEqual(restored.entities, original.entities);
   assert.equal(await page.evaluate(() => localStorage.getItem('kapital-slot-1')), originalSlot);
   console.log('PASS: evicted shell shows offline recovery, restores the full cache online and starts offline again without changing saves.');
-  assert.deepEqual(errors, []);
+
+  // Cache API failures must not prevent network loading, or create a white page offline.
+  release = 10;
+  await setOffline(false);
+  await settings(); await status('Spielstand bleibt'); await apply(10);
+  assert.deepEqual((await snapshot()).entities, original.entities);
+  await setOffline(true); await page.reload();
+  assert.match(await page.locator('body').textContent(), /Offline-Dateien fehlen/);
+  assert.equal(await page.evaluate(() => localStorage.getItem('kapital-slot-1')), originalSlot);
+  console.log('PASS: unavailable Cache Storage falls back to the network online and shows recovery offline.');
+  assert.deepEqual(errors, ['Simulated broken startup module']);
   console.log('PASS: startup, resume, manual and reconnect checks; HTTP-cache bypass; opt-in activation; offline installation; saved game and slots preserved; failed update recovery.');
 } finally {
   if (browser) await browser.close();

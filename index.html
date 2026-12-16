@@ -32,6 +32,7 @@
         <div id="boot-recovery" hidden>
           <button id="boot-paused" hidden>Ohne Offline-Zeit pausiert öffnen</button>
           <button id="boot-export">Gespeicherten Spielstand sichern</button>
+          <button id="boot-update">Update suchen und neu laden</button>
           <button id="boot-retry">Erneut laden</button>
           <small>Bitte keine App- oder Websitedaten löschen. Hier liegt dein Spielstand.</small>
         </div>
@@ -45,6 +46,67 @@
       // Recovery must also work when the startup module itself cannot be loaded.
       (() => {
         const status = document.querySelector('#boot-status');
+        // Start updates before importing ANY game module or calculating offline
+        // time. Keep this in the HTML so even a missing startup.js can be repaired.
+        const deadline = promise => new Promise((resolve, reject) => {
+          const timer = setTimeout(() => reject(new Error('Die Update-Suche dauert zu lange. Bitte erneut versuchen.')), 25000);
+          Promise.resolve(promise).then(resolve, reject).finally(() => clearTimeout(timer));
+        });
+        const register = () => deadline(navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }));
+        window.kapitalWorkerRegistration = 'serviceWorker' in navigator
+          ? register().then(registration => {
+              if (navigator.onLine) deadline(registration.update()).catch(() => {});
+              return registration;
+            }).catch(() => null)
+          : Promise.resolve(null);
+        document.querySelector('#boot-update').addEventListener('click', async event => {
+          const button = event.currentTarget;
+          button.disabled = true;
+          status.textContent = 'Update wird gesucht …';
+          try {
+            if (!('serviceWorker' in navigator)) throw new Error('Updates werden hier nicht unterstützt.');
+            const registration = await window.kapitalWorkerRegistration || await register();
+            if (navigator.onLine) await deadline(registration.update());
+            const worker = registration.installing;
+            if (worker) await new Promise((resolve, reject) => {
+              const finish = error => {
+                clearTimeout(timer); worker.removeEventListener('statechange', changed);
+                if (error) reject(error); else resolve();
+              };
+              const changed = () => {
+                if (['installed', 'activated'].includes(worker.state)) finish();
+                else if (worker.state === 'redundant') finish(new Error('Das Update konnte nicht geladen werden.'));
+              };
+              const timer = setTimeout(() => finish(new Error('Das Update dauert zu lange. Bitte erneut versuchen.')), 25000);
+              worker.addEventListener('statechange', changed); changed();
+            });
+            if (registration.waiting) {
+              const waiting = registration.waiting;
+              status.textContent = 'Update wird installiert. Dein gespeicherter Spielstand bleibt erhalten …';
+              await new Promise((resolve, reject) => {
+                const finish = error => {
+                  clearTimeout(timer);
+                  navigator.serviceWorker.removeEventListener('controllerchange', controlled);
+                  waiting.removeEventListener('statechange', changed);
+                  if (error) reject(error); else resolve();
+                };
+                const controlled = () => finish();
+                const changed = () => {
+                  if (waiting.state === 'activated') finish();
+                  else if (waiting.state === 'redundant') finish(new Error('Die Installation ist fehlgeschlagen. Bitte erneut versuchen.'));
+                };
+                const timer = setTimeout(() => {
+                  finish(new Error('Die Installation dauert zu lange. Bitte erneut versuchen.'));
+                }, 15000);
+                navigator.serviceWorker.addEventListener('controllerchange', controlled);
+                waiting.addEventListener('statechange', changed);
+                waiting.postMessage({ type: 'SKIP_WAITING' }); changed();
+              });
+            } else if (!navigator.onLine) throw new Error('Bitte mit Internet verbinden, um nach einem Update zu suchen.');
+            location.reload();
+          } catch (error) { status.textContent = error.message; }
+          finally { button.disabled = false; }
+        });
         document.querySelector('#boot-retry').addEventListener('click', () => location.reload());
         document.querySelector('#boot-export').addEventListener('click', () => {
           try {
@@ -57,8 +119,8 @@
           } catch { status.textContent = 'Auf den Spielstand kann gerade nicht zugegriffen werden. Bitte keine Websitedaten löschen.'; }
         });
         window.addEventListener('error', event => {
-          if (event.target.id !== 'startup-script') return;
-          status.textContent = 'Dein Spiel konnte nicht geöffnet werden. Sichere deinen Spielstand und versuche es erneut mit Internetverbindung.';
+          if (event.target?.id !== 'startup-script' && event.filename !== new URL('./startup.js', location.href).href) return;
+          status.textContent = 'Dein Spiel konnte nicht geöffnet werden. Sichere deinen Spielstand und suche mit Internetverbindung nach einem Update.';
           document.querySelector('#boot-progress').hidden = true;
           document.querySelector('#boot-recovery').hidden = false;
         }, true);
