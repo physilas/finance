@@ -158,9 +158,24 @@ try {
     localStorage.setItem('kapital-test-controller-blocked', 'yes');
     event.stopImmediatePropagation();
   }, { capture: true }));
-  await page.locator('#update-button').click(); await status('Spielstand bleibt'); await apply(6);
+  await page.locator('#update-button').click(); await status('Spielstand bleibt');
+  await page.evaluate(() => {
+    window.originalReload = window.kapitalReload;
+    window.kapitalReload = () => { window.reloadAttempted = true; };
+    window.originalReloadTimeout = window.setTimeout;
+    window.setTimeout = (fn, ms, ...args) => window.originalReloadTimeout(fn, ms === 10000 ? 50 : ms, ...args);
+  });
+  await page.locator('#update-button').click();
+  await page.waitForFunction(() => window.reloadAttempted);
+  await status('Spielstand bleibt');
+  assert.equal(await page.locator('#update-button').isDisabled(), false);
+  await page.evaluate(() => {
+    window.kapitalReload = window.originalReload;
+    window.setTimeout = window.originalReloadTimeout;
+  });
+  await apply(6);
   assert.equal(await page.evaluate(() => localStorage.getItem('kapital-test-controller-blocked')), 'yes');
-  console.log('PASS: installation completes and reloads even when controllerchange never reaches the app.');
+  console.log('PASS: installation works without controllerchange; a stalled browser navigation restores the button and can be retried.');
 
   // Freeze the cached game before its first line of normal startup code. The
   // independent HTML bootstrap must still find and install a healthy release.

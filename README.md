@@ -17,6 +17,8 @@ Beim Start erscheint sofort eine Ladeansicht. Längere Offline-Zeiten werden in 
 
 Die Update-Suche startet bereits in der HTML-Seite, unabhängig vom Laden der Spielmodule und vom Offline-Fortschritt. Im Fehlerbildschirm bleibt **Update suchen und neu laden** auch bei einem defekten Startmodul erreichbar. Netzwerkanfragen haben Zeitgrenzen; bei einem Hänger wird die Update-Schaltfläche wieder freigegeben. Die Installation erkennt den Abschluss sowohl am Controllerwechsel als auch an der Aktivierung des Workers. Auch Laufzeitfehler öffnen die Wiederherstellung und stoppen weitere automatische Speicherungen. Ein teilweise entfernter Offline-Cache wird beim nächsten Online-Start vollständig wiederhergestellt; bei nicht verfügbarem Cache Storage kann das Spiel weiterhin über das Netz laden.
 
+Vor dem Neuladen wird zusätzlich geprüft, ob die Seite tatsächlich vom neuen Worker kontrolliert wird. Bleibt die Browsernavigation aus, wird die Schaltfläche wieder freigegeben und die App zeigt den Hinweis zum Schließen und erneuten Öffnen. Die erste erfolgreiche Offline-Installation wird nicht als weiteres Update angeboten. Diese Fälle werden mit absichtlich blockierten Ereignissen und einem unterdrückten Neustart geprüft. WebKit testet Offline-Starts bei unterbrochener Serververbindung, weil Playwrights Offline-Schalter dort selbst lokale Worker-Antworten blockiert.
+
 ## Klein anfangen
 
 Du beginnst mit **25.000 € Privatvermögen und keinen Unternehmen**. Dein Job liefert 2.400 €/Spielmonat. Nach 1.500 € Lebenshaltung und fiktiver Einkommensteuer bleiben zunächst 675 €/Monat.

@@ -46,6 +46,7 @@
       // Recovery must also work when the startup module itself cannot be loaded.
       (() => {
         const status = document.querySelector('#boot-status');
+        window.kapitalReload = () => location.reload();
         // Start updates before importing ANY game module or calculating offline
         // time. Keep this in the HTML so even a missing startup.js can be repaired.
         const deadline = promise => new Promise((resolve, reject) => {
@@ -86,28 +87,30 @@
               await new Promise((resolve, reject) => {
                 const finish = error => {
                   clearTimeout(timer);
+                  clearInterval(poll);
                   navigator.serviceWorker.removeEventListener('controllerchange', controlled);
                   waiting.removeEventListener('statechange', changed);
                   if (error) reject(error); else resolve();
                 };
-                const controlled = () => finish();
+                const controlled = () => { if (navigator.serviceWorker.controller === waiting) finish(); };
                 const changed = () => {
-                  if (waiting.state === 'activated') finish();
+                  if (waiting.state === 'activated') controlled();
                   else if (waiting.state === 'redundant') finish(new Error('Die Installation ist fehlgeschlagen. Bitte erneut versuchen.'));
                 };
                 const timer = setTimeout(() => {
                   finish(new Error('Die Installation dauert zu lange. Bitte erneut versuchen.'));
                 }, 15000);
+                const poll = setInterval(controlled, 50);
                 navigator.serviceWorker.addEventListener('controllerchange', controlled);
                 waiting.addEventListener('statechange', changed);
                 waiting.postMessage({ type: 'SKIP_WAITING' }); changed();
               });
             } else if (!navigator.onLine) throw new Error('Bitte mit Internet verbinden, um nach einem Update zu suchen.');
-            location.reload();
+            window.kapitalReload();
           } catch (error) { status.textContent = error.message; }
           finally { button.disabled = false; }
         });
-        document.querySelector('#boot-retry').addEventListener('click', () => location.reload());
+        document.querySelector('#boot-retry').addEventListener('click', () => window.kapitalReload());
         document.querySelector('#boot-export').addEventListener('click', () => {
           try {
             const raw = localStorage.getItem('kapital-save-v1');

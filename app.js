@@ -424,8 +424,12 @@ function watchWorker(worker) {
   if (!worker || watchedWorkers.has(worker)) return;
   watchedWorkers.add(worker);
   const changed = () => {
-    if (worker.state === 'installed' && navigator.serviceWorker.controller) announceUpdate(worker);
-    if (worker.state === 'activated') { offlineReady = true; refreshUpdateControls(); }
+    if (worker.state === 'installed' && updateRegistration?.active && updateRegistration.waiting === worker && updateRegistration.active !== worker) announceUpdate(worker);
+    if (worker.state === 'activated') {
+      offlineReady = true;
+      if (!applyingUpdate && pendingUpdate === worker) { pendingUpdate = null; if (!reloadNeeded) updateStatus = 'current'; }
+      refreshUpdateControls();
+    }
   };
   worker.addEventListener('statechange', changed);
   changed();
@@ -436,7 +440,7 @@ function bindRegistration(registration) {
     registration.addEventListener('updatefound', () => watchWorker(registration.installing));
   }
   offlineReady = !!registration.active;
-  if (registration.waiting) announceUpdate(registration.waiting);
+  if (registration.active && registration.waiting && registration.waiting !== registration.active) announceUpdate(registration.waiting);
   watchWorker(registration.installing);
   refreshUpdateControls();
   return registration;
@@ -479,8 +483,8 @@ async function checkForUpdates({ manual = false, force = false } = {}) {
         await updateDeadline(registration.update());
         if (registration.installing) { watchWorker(registration.installing); await waitForWorker(registration.installing); }
       }
-      if (registration.waiting) announceUpdate(registration.waiting);
-      else { updateStatus = reloadNeeded ? 'available' : 'current'; refreshUpdateControls(); if (manual && !reloadNeeded) toast('Du spielst die aktuelle Version.'); }
+      if (registration.active && registration.waiting && registration.waiting !== registration.active) announceUpdate(registration.waiting);
+      else { pendingUpdate = null; updateStatus = reloadNeeded ? 'available' : 'current'; refreshUpdateControls(); if (manual && !reloadNeeded) toast('Du spielst die aktuelle Version.'); }
     } catch {
       if (!updateRegistration?.active) updateRegistration = null;
       updateStatus = navigator.onLine ? 'error' : 'offline'; refreshUpdateControls();
@@ -489,25 +493,44 @@ async function checkForUpdates({ manual = false, force = false } = {}) {
   })();
   return updateCheck;
 }
+function reloadApp() {
+  const stalled = () => {
+    applyingUpdate = false; reloadNeeded = true; updateStatus = 'available';
+    refreshUpdateControls();
+    toast('Update installiert. Falls das Neuladen nicht klappt, bitte die App schließen und erneut öffnen.');
+  };
+  // If iOS does not navigate, restore the controls instead of staying busy.
+  const timer = setTimeout(stalled, 10000);
+  try { window.kapitalReload(); }
+  catch { clearTimeout(timer); stalled(); }
+}
 async function installUpdate() {
   if (applyingUpdate) return;
   if (!pendingUpdate && !reloadNeeded) { void checkForUpdates({ manual: true, force: true }); return; }
   moveTime(); save();
   if (storageError) { toast('Bitte zuerst den Spielstand exportieren. Speichern ist derzeit nicht möglich.'); return; }
   applyingUpdate = true; refreshUpdateControls();
-  if (reloadNeeded) { location.reload(); return; }
+  if (reloadNeeded) { reloadApp(); return; }
+  const worker = pendingUpdate;
   try {
-    const worker = pendingUpdate;
     worker.postMessage({ type: 'SKIP_WAITING' });
     // Safari may delay controllerchange. The worker's own activation is also
     // sufficient to reload; do not depend on just one event to finish updating.
     await waitForWorker(worker, true);
+    // Activation and the page acquiring its new controller are separate events.
+    // Poll the controller too, so a missing event cannot reload under the old one.
+    await new Promise((resolve, reject) => {
+      const poll = setInterval(() => {
+        if (navigator.serviceWorker.controller === worker) { clearInterval(poll); clearTimeout(timer); resolve(); }
+      }, 50);
+      const timer = setTimeout(() => { clearInterval(poll); reject(new Error('Controllerwechsel dauert zu lange.')); }, 15000);
+    });
     moveTime(); save();
     if (storageError) throw new Error('Bitte zuerst den Spielstand exportieren.');
-    location.reload();
+    reloadApp();
   } catch {
     applyingUpdate = false;
-    reloadNeeded = pendingUpdate?.state === 'activated';
+    reloadNeeded = worker?.state === 'activated';
     updateStatus = 'error'; refreshUpdateControls();
     toast(storageError ? 'Bitte zuerst den Spielstand exportieren.' : 'Update fehlgeschlagen oder dauert zu lange. Bitte erneut versuchen.');
   }
@@ -1198,11 +1221,12 @@ window.addEventListener('pageshow', event => { if (event.persisted) { if (!start
 window.addEventListener('online', () => { void checkForUpdates({ force: true }); });
 window.addEventListener('offline', () => { updateStatus = 'offline'; refreshUpdateControls(); });
 if ('serviceWorker' in navigator) {
-  let hadController = !!navigator.serviceWorker.controller;
+  let previousController = navigator.serviceWorker.controller;
   navigator.serviceWorker.addEventListener('controllerchange', () => {
+    const current = navigator.serviceWorker.controller;
     offlineReady = true;
-    if (!applyingUpdate && hadController) { reloadNeeded = true; updateStatus = 'available'; refreshUpdateControls(); toast('Update bereit · in Einstellungen installieren.'); }
-    hadController = true;
+    if (!applyingUpdate && previousController && current !== previousController) { reloadNeeded = true; updateStatus = 'available'; refreshUpdateControls(); toast('Update bereit · in Einstellungen installieren.'); }
+    previousController = current;
   });
   registrationPromise = Promise.resolve(window.kapitalWorkerRegistration).then(registration => {
     if (!registration) return navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' });
