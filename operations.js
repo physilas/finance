@@ -3,6 +3,7 @@ export const DEPARTMENTS = { contracts: 'Verträge abschließen', marketing: 'Ku
 export const workAreas = owner => owner === 'insurance' ? ['contracts', 'marketing', 'claims', 'payouts', 'investments', 'reinsurance', 'support'] : ['contracts', 'marketing', 'investments', 'support'];
 export const LEVELS = { employee: 'Mitarbeiter', lead: 'Teamleitung', director: 'Geschäftsleitung' };
 export const SKILLS = { expertise: 'Fachwissen', sales: 'Vertrieb', leadership: 'Führung' };
+export const CAREER_SECTORS = { bank: 'Bankwesen', insurance: 'Versicherungen', marketing: 'Marketing & Vertrieb', investments: 'Kapitalanlage', support: 'Kundenservice', leadership: 'Personalführung' };
 export const COURSES = {
   expertise: { name: 'Fachseminar', cost: 180, hours: 96, gain: 15, raise: .08 },
   sales: { name: 'Vertrieb & Kampagnen', cost: 150, hours: 72, gain: 15, raise: .08 },
@@ -17,21 +18,66 @@ const names = ['Alina', 'Ben', 'Clara', 'Deniz', 'Emma', 'Finn', 'Greta', 'Hadi'
 const surnames = ['Wagner', 'Richter', 'Koch', 'Becker', 'Schulz', 'Krüger', 'Wolf', 'Neumann', 'Braun', 'Keller', 'Schmidt', 'Yilmaz'];
 const policy = () => ({ mode: 'review', loanLimit: 10000, riskLimit: .06, marketingBudget: 100, investmentBudget: 10000, claimLimit: 10000, minCapital: .18, minSolvency: 1.5, price: 1.1, repeatMarketing: false, repeatInvestments: false, renewReinsurance: false, reinsuranceShare: .4, underwritingRules: null, autoClaimFunding: false, claimSaleLimit: 20000, saleScope: 'bonds', liquidityReserve: 1000, autoReinvest: false });
 const companyState = () => ({ manual: false, staff: [], candidates: [], tasks: [], contracts: [], campaigns: [], claims: [], unprocessedClaims: 0, reinsurance: null, reputation: .65, history: [], arrears: 0, leads: 0 });
-export const createOperations = seed => ({ version: 2, seed: (seed ^ 0x3b9aca07) >>> 0, companies: Object.fromEntries(OWNERS.map(owner => [owner, companyState()])) });
+export const createOperations = seed => ({ version: 3, seed: (seed ^ 0x3b9aca07) >>> 0, companies: Object.fromEntries(OWNERS.map(owner => [owner, companyState()])) });
 export function migrateOperations(s) {
   const operations = s.operations;
-  if (operations?.version === 2) return;
-  if (operations?.version !== 1) throw new Error('Unbekannte Organisationsdaten.');
+  if (operations?.version === 3) return;
+  if (![1, 2].includes(operations?.version)) throw new Error('Unbekannte Organisationsdaten.');
   for (const owner of OWNERS) {
     const c = operations.companies[owner];
-    for (const e of c.staff) e.policy = { ...policy(), ...e.policy };
-    for (const task of c.tasks) {
-      task.ownerHeld = task.escalated && task.status === 'pending' && task.assignee === null;
-      task.escalationReason = task.escalated ? task.ownerHeld ? 'Von dir übernommen.' : 'Wartet auf passende Entscheidungsgrenzen.' : '';
+    if (operations.version === 1) {
+      for (const e of c.staff) e.policy = { ...policy(), ...e.policy };
+      for (const task of c.tasks) {
+        task.ownerHeld = task.escalated && task.status === 'pending' && task.assignee === null;
+        task.escalationReason = task.escalated ? task.ownerHeld ? 'Von dir übernommen.' : 'Wartet auf passende Entscheidungsgrenzen.' : '';
+      }
+      for (const claim of c.claims) claim.assetSales = 0;
     }
-    for (const claim of c.claims) claim.assetSales = 0;
+    for (const e of [...c.staff, ...c.candidates]) e.career = priorCareer(e, owner);
+    // Older saves only recorded completed company months, not the hiring hour.
+    for (const e of c.staff) e.joinedHour = Math.max(0, s.hour - e.experience * MONTH);
   }
-  operations.version = 2;
+  operations.version = 3;
+}
+function personFraction(person, key) {
+  let hash = 2166136261;
+  for (const char of `${person.id}:${person.name}:${key}`) hash = Math.imul(hash ^ char.charCodeAt(0), 16777619);
+  return (hash >>> 0) / 4294967296;
+}
+const careerSector = (owner, area) => ['marketing', 'investments', 'support', 'leadership'].includes(area) ? area : owner;
+function priorCareer(person, owner) {
+  const years = (person.rank === 'director' ? 12 : person.rank === 'lead' ? 5 : 0) + Math.floor(personFraction(person, 'career-years') * (person.rank === 'employee' ? 13 : 16));
+  if (!years) return [];
+  const primary = careerSector(owner, person.department);
+  const other = [...new Set([...(person.rank === 'employee' ? [] : ['leadership']), ...person.areas.map(area => careerSector(owner, area))])].filter(sector => sector !== primary);
+  if (!other.length || years < 3) return [{ sector: primary, years }];
+  const secondary = person.rank === 'employee' ? other[Math.floor(personFraction(person, 'career-sector') * other.length)] : 'leadership';
+  const secondYears = Math.max(1, Math.floor(years * (.25 + personFraction(person, 'career-split') * .2)));
+  const specialties = other.filter(sector => sector !== secondary);
+  if (person.rank !== 'employee' && years >= 8 && specialties.length) {
+    const third = specialties[Math.floor(personFraction(person, 'career-specialty') * specialties.length)];
+    const thirdYears = Math.max(1, Math.floor(years * .2));
+    return [{ sector: primary, years: years - secondYears - thirdYears }, { sector: secondary, years: secondYears }, { sector: third, years: thirdYears }];
+  }
+  return [{ sector: primary, years: years - secondYears }, { sector: secondary, years: secondYears }];
+}
+export function assessEmployee(s, owner, person) {
+  const months = person.joinedHour === undefined ? 0 : Math.max(0, (s.hour - person.joinedHour) / MONTH);
+  const familiarity = Math.min(1, months / 12);
+  const yearsIn = sector => sum(person.career.filter(entry => entry.sector === sector), entry => entry.years);
+  const range = (value, key, sector) => {
+    if (familiarity === 1) return { low: Math.round(value), high: Math.round(value) };
+    const relevantYears = yearsIn(sector) + (sector !== owner ? yearsIn(owner) * .25 : 0);
+    const spread = Math.max(8, 22 - relevantYears) * (1 - familiarity);
+    // A stable first impression converges to the real score; viewing never consumes simulation randomness.
+    const bias = personFraction(person, `assessment-${key}`) * 1.5 - .75;
+    return { low: Math.floor(clamp(value + (bias - 1) * spread, 0, 100)), high: Math.ceil(clamp(value + (bias + 1) * spread, 0, 100)) };
+  };
+  return {
+    months, familiarity,
+    skills: Object.fromEntries(Object.keys(SKILLS).map(key => [key, range(person.skills[key], `skill-${key}`, key === 'expertise' ? owner : key === 'sales' ? 'marketing' : 'leadership')])),
+    knowledge: Object.fromEntries(workAreas(owner).map(area => [area, range(person.knowledge[area], `area-${area}`, careerSector(owner, area))])),
+  };
 }
 export function effectivePremium(price, deductible = 0) { return +Math.max(.1, price - (deductible ? .1 : 0)).toFixed(10); }
 function validUnderwritingRules(rules) {
@@ -61,7 +107,9 @@ function candidate(s, owner, department, rank) {
   const leadership = Math.round((rank === 'director' ? 65 : rank === 'lead' ? 40 : 15) + random(s) * 20);
   const areas = department === 'all' || department === 'mixed' && rank === 'lead' ? workAreas(owner) : department === 'mixed' ? ['contracts', 'marketing', 'support'] : [department];
   const knowledge = Object.fromEntries(workAreas(owner).map(area => [area, areas.includes(area) ? (area === 'marketing' ? sales : expertise) : Math.round(15 + random(s) * 15)]));
-  return { id: s.serial++, name: personName(s), department, areas, knowledge, rank, salary: Math.round((rank === 'director' ? 650 : rank === 'lead' ? 240 : 70) + (expertise + sales + leadership) * (rank === 'employee' ? .25 : .5)), skills: { expertise, sales, leadership } };
+  const person = { id: s.serial++, name: personName(s), department, areas, knowledge, rank, salary: Math.round((rank === 'director' ? 650 : rank === 'lead' ? 240 : 70) + (expertise + sales + leadership) * (rank === 'employee' ? .25 : .5)), skills: { expertise, sales, leadership } };
+  person.career = priorCareer(person, owner);
+  return person;
 }
 export function refreshCandidates(s, owner) {
   const c = s.operations.companies[owner];
@@ -107,7 +155,7 @@ export function hireEmployee(s, owner, id) {
   const c = office(s, owner), applicant = c.candidates.find(e => e.id === id);
   if (!applicant || c.staff.length >= 60) throw new Error('Bewerbung nicht mehr verfügbar oder 60 Personen im Unternehmen erreicht.');
   if (s.entities[owner].cash < applicant.salary * 3 || c.arrears > .01) throw new Error('Drei Monatsgehälter müssen im Unternehmen bereitliegen; offene Gehälter zuerst ausgleichen.');
-  c.staff.push({ ...structuredClone(applicant), parentId: null, teamName: applicant.rank === 'employee' ? '' : `Team ${applicant.name.split(' ').at(-1)}`, experience: 0, training: null, policy: policy() });
+  c.staff.push({ ...structuredClone(applicant), joinedHour: s.hour, parentId: null, teamName: applicant.rank === 'employee' ? '' : `Team ${applicant.name.split(' ').at(-1)}`, experience: 0, training: null, policy: policy() });
   c.candidates = c.candidates.filter(e => e.id !== id);
   record(s, owner, `${applicant.name} eingestellt · ${LEVELS[applicant.rank]} · ${applicant.salary} €/Monat.`);
 }
@@ -587,7 +635,7 @@ export function validateOperations(s, sharedIds) {
   const text = (v, max = 100) => typeof v === 'string' && v.length > 0 && v.length <= max;
   const unique = id => { if (!Number.isInteger(id) || !number(id, 1, s.serial - 1) || sharedIds.has(id)) fail(); sharedIds.add(id); };
   const o = s.operations;
-  if (!o || o.version !== 2 || !number(o.seed, 0, 2 ** 32 - 1) || !o.companies) fail();
+  if (!o || o.version !== 3 || !number(o.seed, 0, 2 ** 32 - 1) || !o.companies) fail();
   for (const owner of OWNERS) {
     const c = o.companies[owner], allowed = workAreas(owner);
     if (!c || typeof c.manual !== 'boolean' || !number(c.reputation, 0, 1) || !number(c.leads, 0, 40.01) || !number(c.arrears) || c.arrears > s.entities[owner].debt + .1 || !number(c.unprocessedClaims) || !Array.isArray(c.claims) || c.claims.length > 300 || !Array.isArray(c.staff) || c.staff.length > 60 || !Array.isArray(c.candidates) || c.candidates.length > 6 || !Array.isArray(c.tasks) || c.tasks.length > 40 || !Array.isArray(c.contracts) || c.contracts.length > 600 || !Array.isArray(c.campaigns) || c.campaigns.length > 12 || !Array.isArray(c.history) || c.history.length > 30 || !c.history.every(h => number(h.hour, 0, s.hour) && text(h.text, 400))) fail();
@@ -595,9 +643,11 @@ export function validateOperations(s, sharedIds) {
     for (const person of [...c.staff, ...c.candidates]) {
       unique(person.id);
       if (!text(person.name) || !Object.hasOwn(DEPARTMENTS, person.department) || !Object.hasOwn(LEVELS, person.rank) || !Array.isArray(person.areas) || !person.areas.length || new Set(person.areas).size !== person.areas.length || !person.areas.every(area => allowed.includes(area)) || !person.knowledge || !allowed.every(area => number(person.knowledge[area], 0, 100)) || (person.rank === 'director' ? person.department !== 'all' || person.areas.length !== allowed.length : person.department !== (person.areas.length > 1 ? 'mixed' : person.areas[0])) || !number(person.salary, 1, 1e6) || !person.skills || !Object.keys(SKILLS).every(k => number(person.skills[k], 0, 100))) fail();
+      if (!Array.isArray(person.career) || person.career.length > Object.keys(CAREER_SECTORS).length || new Set(person.career.map(entry => entry?.sector)).size !== person.career.length || !person.career.every(entry => entry && Object.hasOwn(CAREER_SECTORS, entry.sector) && Number.isInteger(entry.years) && number(entry.years, 1, 40)) || sum(person.career, entry => entry.years) > 40) fail();
     }
     for (const e of c.staff) {
       const p = e.policy;
+      if (!Number.isInteger(e.joinedHour) || !number(e.joinedHour, 0, s.hour)) fail();
       if (!number(e.experience, 0, 1200) || typeof e.teamName !== 'string' || e.teamName.length > 40 || e.rank !== 'employee' && !e.teamName.trim() || !p || !['review', 'delegate'].includes(p.mode) || !number(p.loanLimit, 0, 1e7) || !number(p.riskLimit, .005, .2) || !number(p.marketingBudget, 0, 5000) || !number(p.investmentBudget, 0, 1e7) || !number(p.claimLimit, 0, 1e7) || !number(p.reinsuranceShare, 0, .9) || !number(p.minCapital, .145, .5) || !number(p.minSolvency, 1.25, 5) || !number(p.price, .8, 1.6) || !['repeatMarketing', 'repeatInvestments', 'renewReinsurance'].every(k => typeof p[k] === 'boolean') || (e.training !== null && (!Object.hasOwn(COURSES, e.training?.courseId) || !number(e.training.remaining, 1, COURSES[e.training.courseId].hours)))) fail();
       if (!validUnderwritingRules(p.underwritingRules) || typeof p.autoClaimFunding !== 'boolean' || typeof p.autoReinvest !== 'boolean' || !number(p.claimSaleLimit, 0, 1e7) || !number(p.liquidityReserve, 0, 1e7) || !['bonds', 'all'].includes(p.saleScope) || (e.rank !== 'director' || owner !== 'insurance') && (p.autoClaimFunding || p.autoReinvest)) fail();
       if (c.staff.filter(child => child.parentId === e.id).length > managerCapacity(e)) fail();

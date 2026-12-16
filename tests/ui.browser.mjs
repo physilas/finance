@@ -276,6 +276,72 @@ try {
   assert.equal(policy.underwritingRules.length, 3); assert.equal((await controlSave()).distributions.holding.value, 40);
   assert.deepEqual(errors, []); await governanceContext.close();
   console.log('PASS: editable tariff tiers and effective premiums, profile solvency, CEO liquidity policy, recurring payout plans, explicit owner custody and automatic resumption after release, persistence and mobile governance layouts.');
+
+  const recruitment = createGame(Date.now(), 91); recruitment.entities.private.cash = 300000; recruitment.paused = true;
+  foundCompany(recruitment, 'holding'); transfer(recruitment, 'private', 'holding', 250000);
+  foundCompany(recruitment, 'insurance'); foundCompany(recruitment, 'bank'); transfer(recruitment, 'holding', 'insurance', 150000);
+  const applicant = recruitment.operations.companies.insurance.candidates.find(e => e.rank === 'employee' && e.career.length);
+  const personnelContext = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  const personnelPage = await personnelContext.newPage();
+  personnelPage.on('pageerror', error => errors.push(error.message));
+  await personnelPage.addInitScript(snapshot => {
+    if (!localStorage.getItem('kapital-save-v1')) {
+      snapshot.lastSeen = Date.now(); localStorage.setItem('kapital-save-v1', JSON.stringify(snapshot));
+    }
+  }, recruitment);
+  await personnelPage.goto(`http://127.0.0.1:${server.address().port}/`);
+  const personnelClose = () => personnelPage.locator('dialog [data-action="close"]').click();
+  const openPersonnel = async owner => {
+    await personnelPage.locator(`nav [data-view="${owner}"]`).click();
+    await personnelPage.locator('main [data-action="workforce"]').first().click();
+  };
+  const personnelLayouts = async () => {
+    for (const width of [320, 390, 430]) {
+      await personnelPage.setViewportSize({ width, height: 844 });
+      assert.ok(await personnelPage.locator('dialog').evaluate(el => el.scrollWidth <= el.clientWidth), 'Personnel sheet fits mobile width');
+    }
+  };
+  const shownAbilities = locator => locator.locator('[data-person-value*=":knowledge:"], [data-person-value*=":skills:"]').evaluateAll(nodes => Object.fromEntries(nodes.map(node => [node.dataset.personValue, node.textContent])));
+  await openPersonnel('insurance');
+  const applicantCard = personnelPage.locator(`[data-candidate-id="${applicant.id}"]`);
+  assert.equal(await applicantCard.locator('[data-person-value*=":knowledge:"]').count(), 7);
+  assert.equal(await applicantCard.locator('[data-person-value*=":skills:"]').count(), 3);
+  const firstImpression = await shownAbilities(applicantCard), career = await applicantCard.locator('.career-history').textContent();
+  assert.ok(Object.values(firstImpression).every(value => /^\d+–\d+\/100$/.test(value)));
+  assert.ok(career.includes('Jahr')); await personnelLayouts();
+  if (process.env.PERSONNEL_SCREENSHOT) {
+    await personnelPage.setViewportSize({ width: 390, height: 844 });
+    await applicantCard.screenshot({ path: process.env.PERSONNEL_SCREENSHOT });
+  }
+  await applicantCard.locator('[data-action="work-hire"]').click();
+  await personnelPage.locator(`[data-action="work-person"][data-id="${applicant.id}"]`).click();
+  assert.deepEqual(await shownAbilities(personnelPage.locator('dialog')), firstImpression);
+  assert.equal(await personnelPage.locator('.career-history').textContent(), career);
+  await personnelLayouts(); await personnelClose();
+  await openPersonnel('bank');
+  assert.equal(await personnelPage.locator('.candidate-card').first().locator('[data-person-value*=":knowledge:"]').count(), 4);
+  await personnelLayouts(); await personnelClose();
+
+  const familiar = await personnelPage.evaluate(() => JSON.parse(localStorage.getItem('kapital-save-v1')));
+  advanceHours(familiar, 12 * 720 - 12); familiar.speed = 12;
+  await personnelPage.addInitScript(snapshot => {
+    snapshot.lastSeen = Date.now(); localStorage.setItem('kapital-save-v1', JSON.stringify(snapshot));
+  }, familiar);
+  await personnelPage.reload(); await openPersonnel('insurance');
+  await personnelPage.locator(`[data-action="work-person"][data-id="${applicant.id}"]`).click();
+  assert.ok((await personnelPage.locator('.assessment-note').textContent()).includes('Einschätzung wird sicherer'));
+  await personnelClose(); await personnelPage.locator('.clock-bar [data-action="pause"]').click();
+  await personnelPage.locator('main [data-action="workforce"]').first().click();
+  await personnelPage.locator(`[data-action="work-person"][data-id="${applicant.id}"]`).click();
+  await personnelPage.locator('input[name="work-area"][value="investments"]').check();
+  await personnelPage.locator('input[name="work-area"][value="investments"]').focus();
+  await personnelPage.evaluate(() => { window.personnelInput = document.activeElement; });
+  await personnelPage.waitForFunction(() => document.querySelector('.assessment-note')?.textContent.includes('Fähigkeiten vollständig bekannt'), undefined, { timeout: 15000 });
+  assert.ok(Object.values(await shownAbilities(personnelPage.locator('dialog'))).every(value => /^\d+\/100$/.test(value)));
+  assert.ok(await personnelPage.evaluate(() => personnelInput === document.activeElement && personnelInput.isConnected && personnelInput.checked));
+  assert.equal(await personnelPage.locator('.career-history').textContent(), career);
+  assert.deepEqual(errors, []); await personnelContext.close();
+  console.log('PASS: all applicant areas and prior careers, stable first impressions after hiring/reload, both company types, mobile layouts and live twelve-month reveal without losing input focus.');
 } finally {
   if (browser) await browser.close();
   await new Promise(resolve => server.close(resolve));

@@ -64,6 +64,14 @@ Jeder Ausschüttungsplan hält eine einstellbare Mindestkasse und die vorhandene
 
 Spielstände aus v1.5 werden auf Schema 5 migriert, ohne Mitarbeiter, Verträge, Reserven oder laufende Arbeit neu anzulegen. Die bisherigen Annahmeeinstellungen bleiben über Standardwerte erhalten, CEO-Liquiditätsautomatiken und Ausschüttungspläne sind zunächst aus. Alte eindeutig zur Chefsache gemachte Vorgänge bleiben bei dir. Neue Regeln wirken bei künftigen Entscheidungen und Vertragsverlängerungen.
 
+## Bewerbungen und Kennenlernen (v1.7)
+
+Unter **Bank / Versicherung → Personal** zeigt jede Bewerbung die bisherige Berufserfahrung in Jahren nach Branchen und Tätigkeitsfeldern, etwa Bankwesen, Versicherungen, Marketing oder Kapitalanlage. Diese Angaben beschreiben die Zeit vor der Einstellung; die Erfahrung im eigenen Unternehmen wird separat geführt.
+
+Für sämtliche Arbeitsbereiche sowie Fachwissen, Vertrieb und Führung siehst du zunächst Einschätzungen als Spannen auf einer Skala von 0 bis 100. Passende Berufserfahrung verkleinert die anfängliche Unsicherheit. Ab der Einstellung verengen sich die Spannen über genau zwölf Spielmonate bis zum tatsächlichen aktuellen Wert. Fortbildungen und Lernen im Betrieb entwickeln die Fähigkeiten weiterhin. Die erste Einschätzung bleibt beim Öffnen, Einstellen, Umverteilen und Neuladen stabil; auch Offline-Zeit zählt zum Kennenlernen.
+
+Bestehende Spielstände werden auf Schema 6 migriert. Mitarbeiter, echte Fähigkeiten, Gehälter, Verträge und Aufträge bleiben erhalten. Die frühere Beschäftigungsdauer wird aus den gespeicherten Erfahrungsmonaten abgeleitet; fehlende frühere Berufsverläufe werden einmalig ergänzt.
+
 ## Tempo
 
 Standard: 5 echte Sekunden = 1 Spielstunde, 1 echte Stunde = 1 Spielmonat. 8 Stunden Abwesenheit ergeben 8 Spielmonate. Einstellbar auf 4× und 12×. Pause stoppt auch Offline-Fortschritt.

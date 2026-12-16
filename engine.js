@@ -1,7 +1,7 @@
 // Fictional economic model. Monetary values are EUR; rates are annual decimals.
 import * as Work from './operations.js';
-export { DEPARTMENTS, LEVELS, SKILLS, COURSES, workAreas, departmentFor, managerCapacity, reportingChain, officePayroll, campaignForecast, reinsuranceCover, effectivePremium } from './operations.js';
-export const VERSION = 5;
+export { DEPARTMENTS, LEVELS, SKILLS, CAREER_SECTORS, COURSES, workAreas, assessEmployee, departmentFor, managerCapacity, reportingChain, officePayroll, campaignForecast, reinsuranceCover, effectivePremium } from './operations.js';
+export const VERSION = 6;
 export const HOUR_MS = 5000; // 720 game hours = one real hour.
 export const MAX_OFFLINE_MS = 7 * 86400000;
 export const OWNERS = ['private', 'holding', 'bank', 'insurance'];
@@ -856,7 +856,7 @@ export function stressTest(s, severity = 1) {
   return { delta: wealth(t) - before, capital: Object.fromEntries(OWNERS.map(id => [id, equity(t, id)])), bank: bankStats(t), insurance: insuranceStats(t) };
 }
 export function validateSave(input) {
-  if (typeof input !== 'object' || !input || ![1, 2, 3, 4, VERSION].includes(input.version)) throw new Error('Unbekannter Spielstand.');
+  if (typeof input !== 'object' || !input || ![1, 2, 3, 4, 5, VERSION].includes(input.version)) throw new Error('Unbekannter Spielstand.');
   const s = structuredClone(input);
   if (s.version === 1) {
     s.version = 2; s.jobIncome = 0;
@@ -868,7 +868,8 @@ export function validateSave(input) {
     s.career.jobEarned = Math.max(0, s.report?.private?.income || 0);
   }
   if (s.version === 3) { s.version = 4; s.operations = Work.createOperations(s.seed); }
-  if (s.version === 4) { s.version = VERSION; Work.migrateOperations(s); s.distributions = distributionState(); }
+  if (s.version === 4) { s.version = 5; s.distributions = distributionState(); }
+  if (s.version === 5) { s.version = VERSION; Work.migrateOperations(s); }
   const number = (v, min = -1e15, max = 1e15) => typeof v === 'number' && Number.isFinite(v) && v >= min && v <= max;
   const fail = () => { throw new Error('Spielstand ist beschädigt.'); };
   if (!number(s.hour, 0, 1e9) || !Number.isInteger(s.hour) || !number(s.seed, 0, 2 ** 32) || !number(s.serial, 1, 1e9) || !number(s.lastSeen, 0, 1e15) || ![1, 4, 12].includes(s.speed) || typeof s.paused !== 'boolean' || !number(s.remainder, 0, HOUR_MS) || !number(s.salary, 0, 10000) || !number(s.jobIncome, 0, 10000)) fail();
