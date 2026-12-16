@@ -352,7 +352,7 @@ function reportSheet(owner = 'holding') {
   openSheet(`${NAMES[owner]} · Abschluss`, `<p class="sheet-note">${state.lastReport ? `Letzter abgeschlossener Monat: ${state.lastReport.month}` : 'Laufender Monat · Steuern werden zum Monatsende gebucht.'}</p><div class="panel">${row('Erträge', eur(r.income))}${row('Realisierte Kursgewinne', signed(r.investment))}${row('Zinsaufwand', '−' + eur(r.interest))}${row('Betrieb & Gebühren', '−' + eur(r.costs))}${row('Schäden & Ausfälle', '−' + eur(r.losses))}${row('Steuern', '−' + eur(r.tax))}${row('Ergebnis', signed(profit), tone(profit))}</div><p class="sheet-note">Marktwertänderungen offener Anlagen verändern das Eigenkapital, aber nicht das Betriebsergebnis. Kreditrückzahlungen, Einlagen und Reservenauszahlungen sind keine Erträge oder neuen Kosten.</p>`);
 }
 function settingsSheet() {
-  openSheet('Dein Spiel', `<div class="settings-status"><span class="status-dot ${offlineReady ? '' : 'paused'}"></span><span id="offline-status">${offlineReady ? 'Offline bereit' : 'Offline-Cache wird vorbereitet …'}</span></div><div class="panel">${button('Nach Updates suchen', 'update', 'settings-row', 'id="update-button"')}${button(`Speicherstände <span>3 Plätze ${icon('chevron')}</span>`, 'slots', 'settings-row')}${button(`Spieltempo <span>${state.speed}× ${icon('chevron')}</span>`, 'time', 'settings-row')}${button(`Anleitung <span>${icon('chevron')}</span>`, 'guide', 'settings-row')}${button(`Simulation & Formeln <span>${icon('chevron')}</span>`, 'model', 'settings-row')}${button(`Spielstand exportieren <span>${icon('download')}</span>`, 'export', 'settings-row')}<label class="settings-row file-label">Spielstand importieren <input id="import-file" type="file" accept=".json,application/json">${icon('plus')}</label>${button(`Neues Spiel <span>${icon('chevron')}</span>`, 'reset', 'settings-row danger')}</div><p class="sheet-note">Updates werden mit Internet beim Start automatisch gesucht. Neue Versionen installierst du per Knopfdruck; dein Spielstand bleibt erhalten.</p><p class="sheet-note">Alles bleibt auf diesem Gerät. Regelmäßig ein Backup exportieren: Das Löschen von Website-Daten entfernt auch den Spielstand.</p><p class="version">KAPITAL · v1.7.1 · deine Regeln, dein Kapital.</p>`);
+  openSheet('Dein Spiel', `<div class="settings-status"><span class="status-dot ${offlineReady ? '' : 'paused'}"></span><span id="offline-status">${offlineReady ? 'Offline bereit' : 'Offline-Cache wird vorbereitet …'}</span></div><div class="panel">${button('Nach Updates suchen', 'update', 'settings-row', 'id="update-button"')}${button(`Speicherstände <span>3 Plätze ${icon('chevron')}</span>`, 'slots', 'settings-row')}${button(`Spieltempo <span>${state.speed}× ${icon('chevron')}</span>`, 'time', 'settings-row')}${button(`Anleitung <span>${icon('chevron')}</span>`, 'guide', 'settings-row')}${button(`Simulation & Formeln <span>${icon('chevron')}</span>`, 'model', 'settings-row')}${button(`Spielstand exportieren <span>${icon('download')}</span>`, 'export', 'settings-row')}<label class="settings-row file-label">Spielstand importieren <input id="import-file" type="file" accept=".json,application/json">${icon('plus')}</label>${button(`Neues Spiel <span>${icon('chevron')}</span>`, 'reset', 'settings-row danger')}</div><p class="sheet-note">Updates werden mit Internet beim Start automatisch gesucht. Neue Versionen installierst du per Knopfdruck; dein Spielstand bleibt erhalten.</p><p class="sheet-note">Alles bleibt auf diesem Gerät. Regelmäßig ein Backup exportieren: Das Löschen von Website-Daten entfernt auch den Spielstand.</p><p class="version">KAPITAL · v1.7.2 · deine Regeln, dein Kapital.</p>`);
   refreshUpdateControls();
 }
 function refreshUpdateControls() {
@@ -488,17 +488,48 @@ function operationsCard(owner) {
   return `<button class="strategy-card" data-action="workdesk" data-owner="${owner}"><span class="eyebrow">${NAMES[owner]} · dein Arbeitsplatz</span><strong>${live(`work-${owner}-pending`, `${c.tasks.length} offene Vorgänge · ${c.staff.length} Mitarbeiter`)}</strong><span>Ohne Auftrag kein Abschluss. Du entscheidest, wer die Arbeit übernimmt.</span></button><div class="quick-actions">${button('Einzelverträge', 'work-contracts', 'soft-button', `data-owner="${owner}"`)}${button('Personal', 'workforce', 'soft-button', `data-owner="${owner}"`)}${button('Marketing', 'work-marketing', 'soft-button', `data-owner="${owner}"`)}</div>`;
 }
 const taskNames = { prospect: 'Kunden gewinnen', policy: 'Versicherungsantrag', renewal: 'Verlängerung', account: 'Kontoeröffnung', loan: 'Kreditantrag', board_loan: 'Firmenkredit', campaign: 'Kampagnenauftrag', claim_review: 'Schadensprüfung', claim_pay: 'Schadensauszahlung', investment: 'Investment', asset_sale: 'Anlagenverkauf für Schäden', reinsurance: 'Rückversicherungsvertrag', support: 'Kundensupport' };
+const workdeskFilters = {};
+const workTaskStatus = task => task.ownerHeld ? 'owner' : task.status === 'working' ? 'working' : task.escalated ? 'escalated' : task.status;
+const workTaskStatusText = task => ({ owner: 'Chefsache · bleibt bei dir', working: `${Math.ceil(task.remaining)} Spielstunden Bearbeitung`, escalated: 'Zurückgestellt · automatische erneute Prüfung', review: 'Vorbereitet · wartet auf Freigabe', pending: 'Noch nicht bearbeitet' })[workTaskStatus(task)];
+const insuranceTaskProfile = task => ['policy', 'renewal'].includes(task.kind) || task.kind === 'prospect' && task.target === 'policy' ? `${LINES[task.line].name} · Schadenseinschätzung: ${pct(task.risk, 0)} des Durchschnitts` : '';
 const workNav = owner => `<div class="quick-actions work-nav">${button('Schreibtisch', 'workdesk', 'soft-button', `data-owner="${owner}"`)}${button('Personal', 'workforce', 'soft-button', `data-owner="${owner}"`)}${button('Verträge', 'work-contracts', 'soft-button', `data-owner="${owner}"`)}${button('Marketing', 'work-marketing', 'soft-button', `data-owner="${owner}"`)}${button('Investments', 'work-investments', 'soft-button', `data-owner="${owner}"`)}${owner === 'insurance' ? button('Rückversicherung', 'work-reinsurance', 'soft-button', `data-owner="${owner}"`) : ''}${button('Ausschüttungen', 'distributions', 'soft-button', `data-owner="${owner}"`)}</div>`;
 function workdeskSheet(owner) {
-  const c = state.operations.companies[owner];
-  openSheet(`${NAMES[owner]} · Schreibtisch`, `${workNav(owner)}<p class="sheet-note">Neue Verträge und Werbung brauchen deine Entscheidung oder einen beauftragten Mitarbeiter. Ohne Führungskraft teilst du einzelne Aufgaben zu. Teamleitungen teilen Mitarbeiter ein; mit Entscheidungsrecht erledigen sie Standardfälle selbst. Vorgänge verfallen nicht.</p><div class="panel">${row('Offene Vorgänge', num(c.tasks.length))}${row('Mitarbeiter / Führungskräfte', `${c.staff.filter(e => e.rank === 'employee').length} / ${c.staff.filter(e => e.rank !== 'employee').length}`)}${row('Gehälter im Unternehmen / Monat', eur(officePayroll(state, owner)))}</div>
-    ${section('Deine Vorgänge')}<div class="panel">${c.tasks.length ? [...c.tasks].sort((a, b) => (a.status === 'working') - (b.status === 'working')).map(task => button(`<span>${esc(task.name)}<small>${taskNames[task.kind]} · ${task.ownerHeld ? 'Chefsache · bleibt bei dir' : task.status === 'working' ? `${Math.ceil(task.remaining)} Spielstunden Bearbeitung` : task.escalated ? 'Zurückgestellt · automatische erneute Prüfung' : task.status === 'review' ? 'Vorbereitet · wartet auf Freigabe' : 'Noch nicht bearbeitet'}</small></span>${icon('chevron')}`, 'work-task', 'decision-row', `data-owner="${owner}" data-id="${task.id}"`)).join('') : '<div class="empty small">Alles erledigt. Neue Anfragen treffen mit der Zeit und durch gestartete Kampagnen ein.</div>'}</div>
+  const filters = workdeskFilters[owner] ??= { kind: 'all', status: 'all', query: '' };
+  const kinds = Object.keys(taskNames).filter(kind => owner === 'insurance' ? !['account', 'loan', 'board_loan'].includes(kind) : !['policy', 'renewal', 'claim_review', 'claim_pay', 'asset_sale', 'reinsurance'].includes(kind));
+  openSheet(`${NAMES[owner]} · Schreibtisch`, `${workNav(owner)}<p class="sheet-note">Neue Verträge und Werbung brauchen deine Entscheidung oder einen beauftragten Mitarbeiter. Ohne Führungskraft teilst du einzelne Aufgaben zu. Teamleitungen teilen Mitarbeiter ein; mit Entscheidungsrecht erledigen sie Standardfälle selbst. Vorgänge verfallen nicht.</p><div class="panel">${row('Offene Vorgänge', '<span id="workdesk-total"></span>')}${row('Mitarbeiter / Führungskräfte', `<span id="workdesk-staff"></span>`)}${row('Gehälter im Unternehmen / Monat', '<span id="workdesk-payroll"></span>')}</div>
+    ${section('Deine Vorgänge')}<div id="workdesk-filters" class="strategy-form workdesk-filters" data-owner="${owner}">
+      <label for="work-filter-kind">Aufgabenart<select id="work-filter-kind" data-work-filter="kind">${options([['all', 'Alle Aufgabenarten'], ...kinds.map(kind => [kind, taskNames[kind]])], filters.kind)}</select></label>
+      <label for="work-filter-status">Bearbeitungsstand<select id="work-filter-status" data-work-filter="status">${options([['all', 'Alle Bearbeitungsstände'], ['pending', 'Noch nicht bearbeitet'], ['working', 'In Bearbeitung'], ['review', 'Wartet auf Freigabe'], ['owner', 'Chefsache'], ['escalated', 'Zurückgestellt']], filters.status)}</select></label>
+      <label for="work-filter-query">Kunde oder Vorgang suchen<input id="work-filter-query" type="search" data-work-filter="query" value="${esc(filters.query)}" placeholder="Name oder Suchbegriff" autocomplete="off"></label>
+      ${button('Filter zurücksetzen', 'work-filter-reset', 'text-button', `data-owner="${owner}"`)}
+    </div><p id="workdesk-count" class="sheet-note" role="status"></p><div id="workdesk-tasks" class="panel" aria-label="Offene Vorgänge"></div>
     ${owner === 'bank' ? button('Große Firmenkredite & Krisenfälle', 'board', 'soft-button full') : ''}
-    ${c.history.length ? `${section('Was dein Unternehmen erledigt hat')}<div class="strategy-list">${c.history.slice(0, 8).map(h => `<article class="strategy-detail"><p>${esc(h.text)}</p><small>${dateLabel(h.hour)}</small></article>`).join('')}</div>` : ''}`);
+    <div id="workdesk-history"></div>`);
   $('#sheet').dataset.workScreen = 'desk'; $('#sheet').dataset.workOwner = owner;
+  refreshWorkdeskTasks(owner);
+}
+function refreshWorkdeskTasks(owner) {
+  const c = state.operations.companies[owner], filters = workdeskFilters[owner];
+  const query = filters.query.trim().toLocaleLowerCase('de-DE');
+  const tasks = c.tasks.filter(task => (filters.kind === 'all' || task.kind === filters.kind) && (filters.status === 'all' || workTaskStatus(task) === filters.status) && (!query || `${task.name} ${taskNames[task.kind]} ${owner === 'insurance' ? insuranceTaskProfile(task) : ''}`.toLocaleLowerCase('de-DE').includes(query)));
+  $('#workdesk-total').textContent = num(c.tasks.length);
+  $('#workdesk-staff').textContent = `${c.staff.filter(e => e.rank === 'employee').length} / ${c.staff.filter(e => e.rank !== 'employee').length}`;
+  $('#workdesk-payroll').textContent = eur(officePayroll(state, owner));
+  $('#workdesk-count').textContent = `${num(tasks.length)} von ${num(c.tasks.length)} Vorgängen angezeigt`;
+  $('#workdesk-tasks').innerHTML = tasks.length ? tasks.sort((a, b) => (a.status === 'working') - (b.status === 'working')).map(task => {
+    const profile = owner === 'insurance' ? insuranceTaskProfile(task) : '';
+    const rejectable = owner === 'insurance' && ['policy', 'renewal'].includes(task.kind);
+    return `<article class="work-task-row" data-task-id="${task.id}">${button(`<span>${esc(task.name)}<small>${taskNames[task.kind]} · ${workTaskStatusText(task)}</small>${profile ? `<small class="work-risk">${profile}</small>` : ''}</span>${icon('chevron')}`, 'work-task', 'decision-row', `data-owner="${owner}" data-id="${task.id}"`)}${rejectable ? `<div class="work-task-actions">${button(task.kind === 'renewal' ? 'Vertrag auslaufen lassen' : 'Anfrage ablehnen', 'work-reject', 'soft-button danger', `data-owner="${owner}" data-id="${task.id}" aria-label="${task.kind === 'renewal' ? 'Vertrag auslaufen lassen' : 'Anfrage ablehnen'}: ${esc(task.name)}" ${task.status === 'working' ? 'disabled' : ''}`)}${task.status === 'working' ? '<small>Zum Ablehnen zuerst öffnen und zur Chefsache machen.</small>' : ''}</div>` : ''}</article>`;
+  }).join('') : `<div class="empty small">${c.tasks.length ? 'Keine Vorgänge passen zu deinen Filtern.' : 'Alles erledigt. Neue Anfragen treffen mit der Zeit und durch gestartete Kampagnen ein.'}</div>`;
+  $('#workdesk-history').innerHTML = c.history.length ? `${section('Was dein Unternehmen erledigt hat')}<div class="strategy-list">${c.history.slice(0, 8).map(h => `<article class="strategy-detail"><p>${esc(h.text)}</p><small>${dateLabel(h.hour)}</small></article>`).join('')}</div>` : '';
   $('#sheet').dataset.workKey = c.tasks.map(workTaskKey).join('|');
 }
-const workTaskKey = task => `${task.id}:${task.status}:${task.ownerHeld}:${task.escalationReason}`;
+function filterWorkdesk(el) {
+  const owner = el.closest('#workdesk-filters').dataset.owner;
+  workdeskFilters[owner][el.dataset.workFilter] = el.value;
+  refreshWorkdeskTasks(owner);
+}
+const workTaskKey = task => `${task.id}:${task.kind}:${task.status}:${task.assignee}:${task.ownerHeld}:${task.escalated}:${task.escalationReason}`;
 const abilityText = range => `${range.low === range.high ? range.low : `${range.low}–${range.high}`}/100`;
 function assessmentNote(person, assessment) {
   if (person.joinedHour === undefined) return 'Erste Einschätzung · genauer nach der Einstellung';
@@ -580,10 +611,10 @@ function workTaskSheet(owner, id) {
   const c = state.operations.companies[owner], task = c.tasks.find(t => t.id === id); if (!task) return workdeskSheet(owner);
   const worker = c.staff.find(e => e.id === task.assignee);
   const free = c.staff.filter(e => e.rank === 'employee' && e.parentId === null && !e.training && e.areas.includes(departmentFor(task)) && !c.tasks.some(t => t.status === 'working' && t.assignee === e.id));
-  const details = task.kind === 'campaign' ? `${task.budget} € Gesamtbudget · ${task.months} Monate · ${ { local: 'Lokal', search: 'Suchwerbung', broker: 'Makler' }[task.channel]} · ≈ ${numbers[1].format(campaignForecast(task.budget, task.channel, task.quality))} Anfragen erwartet` : task.kind === 'policy' || task.kind === 'renewal' ? `${LINES[task.line].name} · Schadenprofil ${pct(task.risk, 0)} des Durchschnitts` : ['loan', 'board_loan'].includes(task.kind) ? `${eur(task.amount)} · ${task.term} Monate · geschätztes Ausfallrisiko ${pct(task.risk)} p. a.` : `${eur(task.amount)} Kundeneinlage · Geld bleibt eine Verbindlichkeit der Bank`;
+  const details = task.kind === 'campaign' ? `${task.budget} € Gesamtbudget · ${task.months} Monate · ${ { local: 'Lokal', search: 'Suchwerbung', broker: 'Makler' }[task.channel]} · ≈ ${numbers[1].format(campaignForecast(task.budget, task.channel, task.quality))} Anfragen erwartet` : task.kind === 'policy' || task.kind === 'renewal' ? insuranceTaskProfile(task) : ['loan', 'board_loan'].includes(task.kind) ? `${eur(task.amount)} · ${task.term} Monate · geschätztes Ausfallrisiko ${pct(task.risk)} p. a.` : `${eur(task.amount)} Kundeneinlage · Geld bleibt eine Verbindlichkeit der Bank`;
   const claim = c.claims.find(claim => claim.id === task.claimId);
   const extended = task.kind === 'prospect' ? 'Interessent kontaktieren und beraten. Ein gewonnener Kunde wird anschließend als eigener Vertragsvorgang weitergereicht.' : claim ? `${eur(claim.amount)} Nettoschaden bereits reserviert. ${task.kind === 'claim_pay' ? 'Die Prüfung ist abgeschlossen. Erst dieser Schritt überweist Geld; er ist kein neuer Schadenaufwand.' : 'Unterlagen prüfen und die gedeckte Summe feststellen. Die spätere Auszahlung ist ein separater Arbeitsbereich.'}` : task.kind === 'investment' ? 'Anlageauftrag mit echtem Kapitaleinsatz. Der Kauf wird erst nach dieser Entscheidung ausgeführt.' : task.kind === 'asset_sale' ? 'Die Geschäftsleitung hat einen Anlagenverkauf zur Finanzierung eines freigegebenen Schadens beauftragt. Nach dem tatsächlichen Verkauf prüft das Team die Auszahlung erneut.' : task.kind === 'reinsurance' ? 'Rückversicherung für zwölf Monate verhandeln. Die laufende Prämie richtet sich nach dem versicherten Schadenrisiko.' : task.kind === 'support' ? esc(task.issue) : details;
-  openSheet(task.name, `<span class="eyebrow">${NAMES[owner]} · ${taskNames[task.kind]}</span><p class="sheet-note">${extended}</p>${worker ? `<p class="sheet-note">${esc(worker.name)} ${task.status === 'working' ? `bearbeitet den Vorgang · noch ${Math.ceil(task.remaining)} Spielstunden` : `hat den Vorgang vorbereitet · eingeschätztes Bereichswissen ${assessedValue(owner, worker, assessEmployee(state, owner, worker), 'knowledge', departmentFor(task))}`}.</p>` : ''}
+  openSheet(esc(task.name), `<span class="eyebrow">${NAMES[owner]} · ${taskNames[task.kind]}</span><p class="sheet-note">${extended}</p>${worker ? `<p class="sheet-note">${esc(worker.name)} ${task.status === 'working' ? `bearbeitet den Vorgang · noch ${Math.ceil(task.remaining)} Spielstunden` : `hat den Vorgang vorbereitet · eingeschätztes Bereichswissen ${assessedValue(owner, worker, assessEmployee(state, owner, worker), 'knowledge', departmentFor(task))}`}.</p>` : ''}
     ${task.ownerHeld ? `<p class="warning">Dieser Vorgang bleibt bei dir, bis du ihn ausdrücklich zurückgibst.</p>${button('An die Organisation zurückgeben', 'work-release', 'soft-button full', `data-owner="${owner}" data-id="${id}"`)}` : `${task.escalated ? `<p class="warning">${esc(task.escalationReason)} Das Team prüft jede Spielstunde erneut, ob es übernehmen darf.</p>` : ''}${task.status !== 'working' ? button('Diesen Vorgang bei mir behalten', 'work-take', 'soft-button full', `data-owner="${owner}" data-id="${id}"`) : ''}`}
     ${task.status === 'working' ? `${button('Zur Chefsache machen und selbst bearbeiten', 'work-take', 'primary-button', `data-owner="${owner}" data-id="${id}"`)}<p class="sheet-note">Du greifst damit ausdrücklich in die Aufgabenverteilung deiner Führungskraft ein. Der Mitarbeiter wird wieder frei.</p>` : `<form id="work-task-form" class="strategy-form" data-owner="${owner}" data-id="${id}">
       ${['policy', 'renewal'].includes(task.kind) ? `<label for="work-price">Angebotene Prämie vor SB-Nachlass (% des Basistarifs)<input id="work-price" type="number" min="80" max="160" value="${Math.round(task.price * 100)}" required></label><label for="work-deductible">Selbstbehalt<select id="work-deductible">${options([[0, 'Keiner'], [500, '500 € · 10 Prozentpunkte günstiger']], 0)}</select></label>` : ''}
@@ -777,6 +808,11 @@ document.addEventListener('click', event => {
     else if (action === 'settings') settingsSheet();
     else if (action === 'private') privateSheet();
     else if (action === 'workdesk') workdeskSheet(owner);
+    else if (action === 'work-filter-reset') {
+      Object.assign(workdeskFilters[owner], { kind: 'all', status: 'all', query: '' });
+      $('#work-filter-kind').value = $('#work-filter-status').value = 'all'; $('#work-filter-query').value = '';
+      refreshWorkdeskTasks(owner);
+    }
     else if (action === 'workforce') workforceSheet(owner);
     else if (action === 'work-contracts') workContractsSheet(owner);
     else if (action === 'work-marketing') marketingSheet(owner);
@@ -852,6 +888,7 @@ function updateTransfer() {
 }
 document.addEventListener('input', event => {
   const el = event.target;
+  if (el.dataset.workFilter === 'query') { filterWorkdesk(el); return; }
   if (el.closest('#manager-rules')) refreshTariffPreview();
   if (el.closest('#distribution-form')) refreshDistributionPreview();
   if (el.id === 'ceo-auto-reinvest' && el.checked) $('#manager-repeat-investment').checked = false;
@@ -875,6 +912,7 @@ document.addEventListener('input', event => {
 document.addEventListener('change', async event => {
   const el = event.target;
   try {
+    if (el.matches('select[data-work-filter]')) { filterWorkdesk(el); return; }
     if (el.id === 'distribution-source') { distributionSheet(el.value); return; }
     if (el.id === 'distribution-mode') { if (el.value !== 'fixed' && +$('#distribution-value').value > 100) $('#distribution-value').value = 50; refreshDistributionPreview(); }
     if (el.closest('#manager-rules')) refreshTariffPreview();
@@ -1003,7 +1041,7 @@ function refreshOperationsSheet() {
   const key = sheet.dataset.workScreen === 'desk' ? c.tasks.map(workTaskKey).join('|') : current ? workTaskKey(current) : 'done';
   if (key !== sheet.dataset.workKey) {
     const scroll = sheet.scrollTop;
-    if (sheet.dataset.workScreen === 'desk') workdeskSheet(owner); else workTaskSheet(owner, +sheet.dataset.workId);
+    if (sheet.dataset.workScreen === 'desk') refreshWorkdeskTasks(owner); else workTaskSheet(owner, +sheet.dataset.workId);
     sheet.scrollTop = scroll;
   }
 }

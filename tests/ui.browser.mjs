@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { resolve, extname, sep } from 'node:path';
-import { createGame, foundCompany, transfer, buyAsset, hireEmployee, setWorkAreas, setSupervisor, setManagerPolicy, decideTask, advanceHours } from '../engine.js';
+import { createGame, foundCompany, transfer, buyAsset, hireEmployee, setWorkAreas, setSupervisor, setManagerPolicy, decideTask, advanceHours, assignTask, takeTask, planCampaign, requestRenewal, validateSave } from '../engine.js';
 import { initialiseOffice } from '../operations.js';
 
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
@@ -359,6 +359,106 @@ try {
   assert.equal(await personnelPage.locator('.career-history').textContent(), career);
   assert.deepEqual(errors, []); await personnelContext.close();
   console.log('PASS: all applicant areas and prior careers, stable first impressions after hiring/reload, both company types, mobile layouts and live twelve-month reveal without losing input focus.');
+
+  {
+    const desk = createGame(Date.now(), 91); desk.entities.private.cash = 200000; desk.paused = true; desk.speed = 60;
+    foundCompany(desk, 'holding'); transfer(desk, 'private', 'holding', 160000);
+    foundCompany(desk, 'bank'); foundCompany(desk, 'insurance'); transfer(desk, 'holding', 'insurance', 80000);
+    desk.insurance.clients = [1, 0, 0]; initialiseOffice(desk, 'insurance', true);
+    const company = desk.operations.companies.insurance;
+    const [pending, working] = company.tasks.filter(task => task.kind === 'prospect');
+    for (const task of [pending, working]) decideTask(desk, 'insurance', task.id, 'approve');
+    pending.name = 'Änne <Muster> & Partner'; pending.risk = 1.37;
+    working.name = 'Berta Beispiel'; working.risk = .85;
+    const clerk = company.candidates.find(e => e.rank === 'employee' && e.areas.includes('contracts'));
+    hireEmployee(desk, 'insurance', clerk.id); assignTask(desk, 'insurance', working.id, clerk.id); working.remaining = 40;
+    const prepared = { ...working, id: desk.serial++, name: 'Vorbereitete Anfrage', status: 'review', remaining: 0 };
+    const deferred = { ...prepared, id: desk.serial++, name: 'Zurückgestellte Anfrage', escalated: true, escalationReason: 'Wartet auf deine Entscheidung.' };
+    company.tasks.push(prepared, deferred);
+    const renewalId = requestRenewal(desk, 'insurance', company.contracts[0].id); takeTask(desk, 'insurance', renewalId);
+    planCampaign(desk, 'insurance', { channel: 'local', budget: 100, months: 1, segment: -1 }); validateSave(desk);
+    const deskContext = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+    const deskPage = await deskContext.newPage(); deskPage.on('pageerror', error => errors.push(error.message));
+    await deskPage.addInitScript(snapshot => {
+      if (!localStorage.getItem('kapital-save-v1')) { snapshot.lastSeen = Date.now(); localStorage.setItem('kapital-save-v1', JSON.stringify(snapshot)); }
+    }, desk);
+    await deskPage.goto(`http://127.0.0.1:${server.address().port}/`);
+    const closeDesk = () => deskPage.locator('dialog [data-action="close"]').click();
+    const openDesk = async owner => {
+      await deskPage.locator(`nav [data-view="${owner}"]`).click();
+      await deskPage.locator('main [data-action="workdesk"]').click();
+    };
+    const cards = deskPage.locator('#workdesk-tasks .work-task-row');
+    const card = id => deskPage.locator(`#workdesk-tasks [data-task-id="${id}"]`);
+    const deskSave = () => deskPage.evaluate(() => JSON.parse(localStorage.getItem('kapital-save-v1')));
+    await openDesk('insurance'); assert.equal(await cards.count(), 6);
+    assert.match(await card(pending.id).locator('.work-risk').textContent(), /137\s*% des Durchschnitts/);
+    assert.match(await card(working.id).locator('.work-risk').textContent(), /85\s*% des Durchschnitts/);
+    assert.ok((await card(pending.id).locator('.decision-row').innerText()).includes(pending.name));
+    assert.equal(await card(working.id).locator('[data-action="work-reject"]').isDisabled(), true);
+    assert.equal(await deskPage.locator('#workdesk-tasks button button').count(), 0);
+    for (const [status, count] of [['pending', 2], ['working', 1], ['review', 1], ['owner', 1], ['escalated', 1]]) {
+      await deskPage.locator('#work-filter-status').selectOption(status); assert.equal(await cards.count(), count);
+    }
+    await deskPage.locator('#work-filter-status').selectOption('all');
+    await deskPage.locator('#work-filter-kind').selectOption('policy'); assert.equal(await cards.count(), 4);
+    await deskPage.locator('#work-filter-query').fill('  ÄNNE  '); assert.equal(await cards.count(), 1);
+    await card(pending.id).locator('[data-action="work-task"]').click();
+    assert.equal(await deskPage.locator('#sheet-title').textContent(), pending.name);
+    assert.match(await deskPage.locator('.sheet-body > .sheet-note').first().textContent(), /137\s*% des Durchschnitts/);
+    await deskPage.locator('dialog [data-action="workdesk"]').click();
+    assert.equal(await deskPage.locator('#work-filter-query').inputValue(), '  ÄNNE  ');
+    assert.equal(await deskPage.locator('#work-filter-kind').inputValue(), 'policy');
+    await deskPage.locator('#work-filter-query').fill('niemand'); assert.equal(await cards.count(), 0);
+    assert.match(await deskPage.locator('#workdesk-tasks').textContent(), /Keine Vorgänge passen/);
+    await deskPage.locator('#work-filter-query').fill('  ÄNNE  ');
+    for (const width of [320, 390, 430]) {
+      await deskPage.setViewportSize({ width, height: 844 });
+      assert.ok(await deskPage.locator('dialog').evaluate(el => el.scrollWidth <= el.clientWidth), 'Filtered workdesk fits mobile width');
+    }
+    if (process.env.WORKDESK_SCREENSHOT) {
+      await deskPage.locator('#workdesk-filters').evaluate(el => el.scrollIntoView());
+      await deskPage.screenshot({ path: process.env.WORKDESK_SCREENSHOT });
+    }
+    await closeDesk(); await openDesk('bank');
+    assert.equal(await deskPage.locator('#work-filter-kind').inputValue(), 'all');
+    assert.equal(await deskPage.locator('#work-filter-query').inputValue(), '');
+    assert.equal(await deskPage.locator('#work-filter-kind option[value="policy"]').count(), 0);
+    await deskPage.locator('#work-filter-kind').selectOption('board_loan'); assert.equal(await cards.count(), 1);
+    assert.equal(await deskPage.locator('#workdesk-tasks .work-risk').count(), 0);
+    await closeDesk(); await openDesk('insurance');
+    assert.equal(await deskPage.locator('#work-filter-kind').inputValue(), 'policy');
+    assert.equal(await deskPage.locator('#work-filter-query').inputValue(), '  ÄNNE  ');
+    const beforeReject = await deskSave();
+    await card(pending.id).locator('[data-action="work-reject"]').click();
+    const afterReject = await deskSave();
+    assert.equal(afterReject.operations.companies.insurance.tasks.some(t => t.id === pending.id), false);
+    assert.equal(afterReject.operations.companies.insurance.tasks.length, company.tasks.length - 1);
+    assert.deepEqual(afterReject.operations.companies.insurance.contracts, beforeReject.operations.companies.insurance.contracts);
+    assert.equal(afterReject.entities.insurance.cash, beforeReject.entities.insurance.cash); validateSave(afterReject);
+    assert.equal(await cards.count(), 0); assert.equal(await deskPage.locator('#work-filter-kind').inputValue(), 'policy');
+    await deskPage.locator('[data-action="work-filter-reset"]').click(); assert.equal(await cards.count(), 5);
+    await deskPage.locator('#work-filter-status').selectOption('owner'); assert.equal(await cards.count(), 1);
+    await card(renewalId).locator('[data-action="work-reject"]').click();
+    const afterRenewal = await deskSave();
+    assert.equal(afterRenewal.operations.companies.insurance.contracts[0].status, 'closed');
+    assert.equal(afterRenewal.insurance.clients[0], 0); validateSave(afterRenewal);
+    await deskPage.locator('[data-action="work-filter-reset"]').click();
+    await deskPage.locator('#work-filter-kind').selectOption('policy');
+    await deskPage.locator('#work-filter-status').selectOption('working'); await deskPage.locator('#work-filter-query').fill('Berta');
+    await closeDesk(); await deskPage.locator('.clock-bar [data-action="pause"]').click();
+    await deskPage.locator('main [data-action="workdesk"]').click(); assert.equal(await cards.count(), 1);
+    await deskPage.locator('#work-filter-query').focus();
+    await deskPage.evaluate(() => { window.deskSearch = document.activeElement; });
+    await deskPage.waitForFunction(() => document.querySelector('#workdesk-count')?.textContent.startsWith('0 von'), undefined, { timeout: 15000 });
+    assert.ok(await deskPage.evaluate(() => deskSearch === document.activeElement && deskSearch.isConnected && deskSearch.value === 'Berta'));
+    assert.equal(await deskPage.locator('#work-filter-kind').inputValue(), 'policy');
+    assert.equal(await deskPage.locator('#work-filter-status').inputValue(), 'working');
+    await deskPage.locator('#work-filter-status').selectOption('escalated'); assert.equal(await cards.count(), 1);
+    assert.equal(await card(working.id).locator('[data-action="work-reject"]').isEnabled(), true);
+    assert.deepEqual(errors, []); await deskContext.close();
+    console.log('PASS: combined workdesk filters and search, per-company navigation, customer risk in previews, safe direct rejections and renewals, mobile layouts and live filtering without losing focus.');
+  }
 } finally {
   if (browser) await browser.close();
   await new Promise(resolve => server.close(resolve));
