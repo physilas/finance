@@ -110,6 +110,22 @@ try {
   await status('Spielstand bleibt'); assert.ok(checks > beforeResume, 'foreground resume checks for updates');
   await apply(5);
   assert.equal(await page.evaluate(() => localStorage.getItem('kapital-slot-1')), originalSlot);
+
+  // iOS may evict the shell without removing the active service worker or saves.
+  await page.evaluate(async () => {
+    for (const name of await caches.keys()) await caches.delete(name);
+  });
+  await context.setOffline(true); await page.reload();
+  assert.match(await page.locator('body').textContent(), /Offline-Dateien fehlen/);
+  assert.equal(await page.evaluate(() => localStorage.getItem('kapital-slot-1')), originalSlot);
+  await context.setOffline(false); await page.getByRole('button', { name: 'Erneut laden' }).click();
+  await page.waitForSelector('.hero-value');
+  restored = await snapshot(); assert.deepEqual(restored.entities, original.entities);
+  assert.equal(await page.evaluate(() => localStorage.getItem('kapital-slot-1')), originalSlot);
+  await context.setOffline(true); await page.reload(); await page.waitForSelector('.hero-value');
+  restored = await snapshot(); assert.deepEqual(restored.entities, original.entities);
+  assert.equal(await page.evaluate(() => localStorage.getItem('kapital-slot-1')), originalSlot);
+  console.log('PASS: evicted shell shows offline recovery, restores the full cache online and starts offline again without changing saves.');
   assert.deepEqual(errors, []);
   console.log('PASS: startup, resume, manual and reconnect checks; HTTP-cache bypass; opt-in activation; offline installation; saved game and slots preserved; failed update recovery.');
 } finally {

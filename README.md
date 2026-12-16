@@ -13,6 +13,8 @@ GitHub Pages: **https://physilas.github.io/finance/**
 
 Der Rahmen ist auf den Bildschirm fixiert. Zoom ist deaktiviert, nur der Inhalt scrollt. Automatische Speicherung plus drei manuelle Speicherplätze mit Laden und Datei-Export stehen in den Einstellungen zur Verfügung. Manuelle Speicherplätze bleiben bei einem neuen Spiel erhalten. Beim Laden wird Offline-Fortschritt seit dem Speicherzeitpunkt berechnet. Safari und die installierte Web-App können getrennte Speicher haben: Zum Wechseln Backup exportieren/importieren. Das Löschen von Website-Daten kann alle Spielstände entfernen.
 
+Beim Start erscheint sofort eine Ladeansicht. Längere Offline-Zeiten werden in kurzen Abschnitten mit Fortschrittsanzeige berechnet, damit die App auch bei 60× bedienbar bleibt. Erst die abgeschlossene Berechnung wird gespeichert. Nach zehn Sekunden lassen sich die unveränderten gespeicherten Daten sichern oder das Spiel ohne Offline-Zeit pausiert öffnen. Auch bei einem Fehler beim Laden der Spielmodule bleiben Sicherung und erneutes Laden erreichbar. Fehlen die vom System entfernten Offline-Dateien, lädt die App die Startseite mit Internet neu; ohne Verbindung zeigt sie einen Hinweis zum erneuten Öffnen.
+
 ## Klein anfangen
 
 Du beginnst mit **25.000 € Privatvermögen und keinen Unternehmen**. Dein Job liefert 2.400 €/Spielmonat. Nach 1.500 € Lebenshaltung und fiktiver Einkommensteuer bleiben zunächst 675 €/Monat.
@@ -117,11 +119,14 @@ Node.js 20.11+ genügt, `npm install` ist nicht nötig.
 ```sh
 npm start
 npm test
+npm run test:startup
 ```
 
 Öffnen: http://localhost:4173/finance/
 
 `npm run test:browser` prüft mit lokal installiertem Playwright den vollständigen Update-Ablauf gegen einen Testserver mit mehreren Releases: Startprüfung, manuelle Suche, Wiederverbinden, Installation ohne Internet, Erhalt von Spielstand und Speicherplätzen sowie Wiederherstellung nach fehlgeschlagenem Download. Alternativ wählen `PLAYWRIGHT_MODULE` und `CHROME_PATH` eine vorhandene Playwright-Installation und Browser-Binärdatei. Diese Werkzeuge sind nur für den Test erforderlich.
+
+`npm run test:startup` prüft den Start bei 60× mit maximalem Offline-Fortschritt unter CPU-Drosselung, sichtbare Zwischenbilder, unveränderte gespeicherte Daten während der Berechnung und beim Verlassen der App, den pausierten Einstieg sowie den Export nach fehlgeschlagenem Modulladen. `npm test` vergleicht zusätzlich sämtliche Ergebnisse der abschnittsweisen und direkten Simulation einschließlich Jahreslimit, Zufallsentscheidungen, Spielpause und zurückgestellter Uhr. Der Update-Test prüft auch den Verlust des gesamten Offline-Caches bei erhaltenem Spielstand.
 
 `npm run test:ui` prüft mobile Ansichten, Kennzahlen bereits vor dem Loslassen der Regler, beständige DOM-Knoten und Fokus, eine gehaltene Ziehgeste über mehrere Spielticks sowie Scrollen bei laufender Simulation. Der Interaktionstest drosselt die Browser-CPU auf ein Sechstel und erfasst lange blockierende Aufgaben. Zusätzlich spielt er Lebensplanung, Hauskauf, Einstellungen und Delegation, Produktgestaltung, Kreditprüfung und Bewilligung, Fremdfinanzierung und Rückzahlung sowie eine Krisenentscheidung durch und prüft diese Ansichten bei 320, 390 und 430 Pixeln Breite einschließlich Wiederherstellung nach Neuladen. Auf dem Schreibtisch prüft er kombinierte Filter, Suche, getrennte Filterauswahl je Unternehmen, Schadenseinschätzungen in der Vorschau, direkte Ablehnungen und Verlängerungen sowie laufende Filteraktualisierungen ohne Fokusverlust.
 

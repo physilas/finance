@@ -807,20 +807,43 @@ export function advanceHours(s, hours) {
   }
   return s;
 }
-export function catchUp(s, now = Date.now()) {
+function catchUpPlan(s, now) {
   const elapsed = Math.max(0, now - s.lastSeen);
   const counted = Math.min(elapsed, MAX_OFFLINE_MS);
   const before = wealth(s), cashBefore = Object.fromEntries(OWNERS.map(id => [id, s.entities[id].cash]));
-  let hours = 0;
-  if (!s.paused) {
-    const total = s.remainder + counted * s.speed;
-    // Speed changes pacing; the simulation limit always stays at 14 game years.
-    hours = Math.min(120960, Math.floor(total / HOUR_MS));
-    s.remainder = total % HOUR_MS;
-    advanceHours(s, hours);
-  }
+  const total = s.remainder + counted * s.speed;
+  // Speed changes pacing; the simulation limit always stays at 14 game years.
+  const hours = s.paused ? 0 : Math.min(120960, Math.floor(total / HOUR_MS));
+  return { elapsed, counted, before, cashBefore, hours, remainder: s.paused ? s.remainder : total % HOUR_MS };
+}
+function finishCatchUp(s, now, plan) {
+  const { elapsed, counted, before, cashBefore, hours } = plan;
+  s.remainder = plan.remainder;
   s.lastSeen = Math.max(s.lastSeen, now);
   return { elapsed, counted, hours, capped: counted < elapsed || counted * s.speed / HOUR_MS > 120960, delta: wealth(s) - before, cash: Object.fromEntries(OWNERS.map(id => [id, s.entities[id].cash - cashBefore[id]])) };
+}
+export function catchUp(s, now = Date.now()) {
+  const plan = catchUpPlan(s, now);
+  advanceHours(s, plan.hours);
+  return finishCatchUp(s, now, plan);
+}
+// Same hourly simulation, with short tasks so iOS can paint and handle input.
+// Callers use a working copy: interruption or failure must never save a partial run.
+export async function catchUpAsync(s, now = Date.now(), { onProgress = () => {}, signal, yieldControl = () => new Promise(resolve => setTimeout(resolve, 0)) } = {}) {
+  const plan = catchUpPlan(s, now);
+  let done = 0;
+  onProgress(done, plan.hours);
+  await yieldControl();
+  while (done < plan.hours) {
+    if (signal?.aborted) throw signal.reason || new DOMException('Abgebrochen', 'AbortError');
+    const deadline = performance.now() + 8;
+    do { advanceHours(s, 1); done++; }
+    while (done < plan.hours && performance.now() < deadline);
+    onProgress(done, plan.hours);
+    if (done < plan.hours) await yieldControl();
+  }
+  if (signal?.aborted) throw signal.reason || new DOMException('Abgebrochen', 'AbortError');
+  return finishCatchUp(s, now, plan);
 }
 export function runningProfit(s, id) { const r = s.report[id]; return r.income + r.investment - r.interest - r.costs - r.losses - r.tax; }
 export function expectedReturn(s, q) {

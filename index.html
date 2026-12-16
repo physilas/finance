@@ -12,12 +12,58 @@
     <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
     <link rel="stylesheet" href="./style.css">
     <title>KAPITAL</title>
+    <style>
+      #boot[hidden], #boot [hidden] { display: none; }
+      #boot { position: fixed; inset: 0; z-index: 100; overflow: auto; box-sizing: border-box; padding: max(32px, env(safe-area-inset-top)) 24px max(32px, env(safe-area-inset-bottom)); background: #f6f7f2; color: #1c3028; font: 16px/1.6 -apple-system, BlinkMacSystemFont, sans-serif; }
+      #boot .boot-card { max-width: 400px; margin: 15vh auto 0; }
+      #boot h1 { font-size: 28px; letter-spacing: 2px; margin: 0 0 20px; }
+      #boot p { margin: 12px 0; }
+      #boot progress { width: 100%; accent-color: #317853; }
+      #boot button { display: block; width: 100%; min-height: 48px; margin: 12px 0; padding: 12px; border: 1px solid #cad4c2; border-radius: 12px; background: white; color: #1c3028; font: inherit; text-align: center; }
+      #boot small { display: block; margin-top: 20px; color: #687568; }
+    </style>
   </head>
   <body>
+    <section id="boot" aria-labelledby="boot-title">
+      <div class="boot-card">
+        <h1 id="boot-title">KAPITAL</h1>
+        <p id="boot-status" role="status" aria-live="polite">Dein Spiel wird geöffnet …</p>
+        <progress id="boot-progress" aria-label="Offline-Fortschritt"></progress>
+        <div id="boot-recovery" hidden>
+          <button id="boot-paused" hidden>Ohne Offline-Zeit pausiert öffnen</button>
+          <button id="boot-export">Gespeicherten Spielstand sichern</button>
+          <button id="boot-retry">Erneut laden</button>
+          <small>Bitte keine App- oder Websitedaten löschen. Hier liegt dein Spielstand.</small>
+        </div>
+      </div>
+    </section>
     <div id="app"></div>
     <div id="toast" role="status" aria-live="polite"></div>
     <dialog id="sheet" aria-labelledby="sheet-title"></dialog>
     <noscript>Bitte JavaScript aktivieren, um KAPITAL zu spielen.</noscript>
-    <script type="module" src="./app.js"></script>
+    <script>
+      // Recovery must also work when the startup module itself cannot be loaded.
+      (() => {
+        const status = document.querySelector('#boot-status');
+        document.querySelector('#boot-retry').addEventListener('click', () => location.reload());
+        document.querySelector('#boot-export').addEventListener('click', () => {
+          try {
+            const raw = localStorage.getItem('kapital-save-v1');
+            if (!raw) { status.textContent = 'Kein gespeicherter Spielstand gefunden.'; return; }
+            const url = URL.createObjectURL(new Blob([raw], { type: 'application/json' }));
+            const link = document.createElement('a');
+            link.href = url; link.download = 'kapital-rettung.json'; link.click();
+            setTimeout(() => URL.revokeObjectURL(url), 10000);
+          } catch { status.textContent = 'Auf den Spielstand kann gerade nicht zugegriffen werden. Bitte keine Websitedaten löschen.'; }
+        });
+        window.addEventListener('error', event => {
+          if (event.target.id !== 'startup-script') return;
+          status.textContent = 'Dein Spiel konnte nicht geöffnet werden. Sichere deinen Spielstand und versuche es erneut mit Internetverbindung.';
+          document.querySelector('#boot-progress').hidden = true;
+          document.querySelector('#boot-recovery').hidden = false;
+        }, true);
+      })();
+    </script>
+    <script id="startup-script" type="module" src="./startup.js"></script>
   </body>
 </html>

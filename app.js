@@ -1,5 +1,7 @@
 import { createGame, catchUp, wealth, equity, quotes, assetValue, available, bankStats, insuranceStats, transfer, buyAsset, sellAsset, setPolicy, foundCompany, validateSave, runningProfit, expectedReturn, stressTest, OWNERS, NAMES, LINES, HOUR_MS } from './engine.js';
 import { bindLiveText, createLiveRenderer } from './ui.js';
+import { catchUpAsync } from './engine.js';
+import { showLoading, showProgress, hideLoading, showStartupError } from './startup.js';
 import { LIFE_GOALS, LIFESTYLES, EXECUTIVES, ROLES, BORROWERS, RIVALS, careerStats, setLife, buyHome, executive, payroll, hireExecutive, dismissExecutive, setDelegation, configureProduct, applicationAssessment, applicationPreview, reviewApplication, decideApplication, resolveCreditCrisis, fundingStats, drawFunding, repayFunding } from './engine.js';
 import { DEPARTMENTS, LEVELS, SKILLS, CAREER_SECTORS, COURSES, workAreas, assessEmployee, departmentFor, managerCapacity, reportingChain, officePayroll, campaignForecast, reinsuranceCover, hireEmployee, dismissEmployee, setSupervisor, setWorkAreas, promoteEmployee, trainEmployee, setManagerPolicy, assignTask, takeTask, planCampaign, planInvestment, planReinsurance, taskPreview, decideTask, requestRenewal } from './engine.js';
 import { effectivePremium, releaseTask, setDistributionPolicy, distributionStats } from './engine.js';
@@ -23,6 +25,7 @@ let liveText, renderedCompany = '', journalKey = '';
 const liveRenderer = createLiveRenderer(refreshLiveView);
 let updateRegistration = null, registrationPromise = null, updateCheck = null, updateStatus = 'idle', lastUpdateCheck = 0;
 let applyingUpdate = false, reloadNeeded = false;
+let synchronizing = false, resumePromise = null, startupFailed = false;
 const watchedWorkers = new WeakSet();
 const icons = {
   overview: '<path d="M3 10 12 3l9 7v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z"/>',
@@ -75,15 +78,47 @@ function persist() {
 try {
   const raw = localStorage.getItem(KEY);
   state = raw ? validateSave(JSON.parse(raw)) : createGame();
-  if (raw) offline = catchUp(state);
 } catch {
   // Never overwrite an unreadable save without giving the player a recovery route.
   storageError = true;
   state = createGame();
 }
 marketOwner = portfolioOwner = state.entities.holding.founded ? 'holding' : 'private';
-function save() { if (!storageError) persist(); }
-function moveTime() { if (!document.hidden) catchUp(state); }
+function save() { if (!storageError && !synchronizing && !startupFailed) persist(); }
+function moveTime() { if (!document.hidden && !synchronizing && !startupFailed) catchUp(state); }
+function resumeGame(snapshot = state, replacing = false) {
+  if (resumePromise) return resumePromise;
+  synchronizing = true;
+  const controller = new AbortController();
+  showLoading(() => controller.abort());
+  resumePromise = (async () => {
+    try {
+      // Keep the last saved state intact until all offline hours have completed.
+      let next = structuredClone(snapshot), result;
+      try {
+        result = await catchUpAsync(next, Date.now(), { onProgress: showProgress, signal: controller.signal });
+      } catch (error) {
+        if (!controller.signal.aborted) throw error;
+        next = structuredClone(snapshot);
+        next.paused = true;
+        next.lastSeen = Math.max(next.lastSeen, Date.now());
+      }
+      state = next;
+      if (replacing || result?.elapsed > 60000 && result.hours) offline = result || null;
+      if (replacing) storageError = false;
+      if (replacing) marketOwner = portfolioOwner = state.entities.holding.founded ? 'holding' : 'private';
+      synchronizing = false;
+      startupFailed = false;
+      render(); save(); hideLoading();
+      return true;
+    } catch (error) {
+      startupFailed = true;
+      showStartupError(error);
+      return false;
+    } finally { synchronizing = false; resumePromise = null; }
+  })();
+  return resumePromise;
+}
 function chartData() {
   const points = [...state.history.map(p => p.wealth), wealth(state)];
   const min = Math.min(...points) * .997, max = Math.max(...points) * 1.003;
@@ -362,7 +397,7 @@ function reportSheet(owner = 'holding') {
   openSheet(`${NAMES[owner]} · Abschluss`, `<p class="sheet-note">${state.lastReport ? `Letzter abgeschlossener Monat: ${state.lastReport.month}` : 'Laufender Monat · Steuern werden zum Monatsende gebucht.'}</p><div class="panel">${row('Erträge', eur(r.income))}${row('Realisierte Kursgewinne', signed(r.investment))}${row('Zinsaufwand', '−' + eur(r.interest))}${row('Betrieb & Gebühren', '−' + eur(r.costs))}${row('Schäden & Ausfälle', '−' + eur(r.losses))}${row('Steuern', '−' + eur(r.tax))}${row('Ergebnis', signed(profit), tone(profit))}</div><p class="sheet-note">Marktwertänderungen offener Anlagen verändern das Eigenkapital, aber nicht das Betriebsergebnis. Kreditrückzahlungen, Einlagen und Reservenauszahlungen sind keine Erträge oder neuen Kosten.</p>`);
 }
 function settingsSheet() {
-  openSheet('Dein Spiel', `<div class="settings-status"><span class="status-dot ${offlineReady ? '' : 'paused'}"></span><span id="offline-status">${offlineReady ? 'Offline bereit' : 'Offline-Cache wird vorbereitet …'}</span></div><div class="panel">${button('Nach Updates suchen', 'update', 'settings-row', 'id="update-button"')}${button(`Speicherstände <span>3 Plätze ${icon('chevron')}</span>`, 'slots', 'settings-row')}${button(`Spieltempo <span>${state.speed}× ${icon('chevron')}</span>`, 'time', 'settings-row')}${button(`Anleitung <span>${icon('chevron')}</span>`, 'guide', 'settings-row')}${button(`Simulation & Formeln <span>${icon('chevron')}</span>`, 'model', 'settings-row')}${button(`Spielstand exportieren <span>${icon('download')}</span>`, 'export', 'settings-row')}<label class="settings-row file-label">Spielstand importieren <input id="import-file" type="file" accept=".json,application/json">${icon('plus')}</label>${button(`Neues Spiel <span>${icon('chevron')}</span>`, 'reset', 'settings-row danger')}</div><p class="sheet-note">Updates werden mit Internet beim Start automatisch gesucht. Neue Versionen installierst du per Knopfdruck; dein Spielstand bleibt erhalten.</p><p class="sheet-note">Alles bleibt auf diesem Gerät. Regelmäßig ein Backup exportieren: Das Löschen von Website-Daten entfernt auch den Spielstand.</p><p class="version">KAPITAL · v1.8.0 · deine Regeln, dein Kapital.</p>`);
+  openSheet('Dein Spiel', `<div class="settings-status"><span class="status-dot ${offlineReady ? '' : 'paused'}"></span><span id="offline-status">${offlineReady ? 'Offline bereit' : 'Offline-Cache wird vorbereitet …'}</span></div><div class="panel">${button('Nach Updates suchen', 'update', 'settings-row', 'id="update-button"')}${button(`Speicherstände <span>3 Plätze ${icon('chevron')}</span>`, 'slots', 'settings-row')}${button(`Spieltempo <span>${state.speed}× ${icon('chevron')}</span>`, 'time', 'settings-row')}${button(`Anleitung <span>${icon('chevron')}</span>`, 'guide', 'settings-row')}${button(`Simulation & Formeln <span>${icon('chevron')}</span>`, 'model', 'settings-row')}${button(`Spielstand exportieren <span>${icon('download')}</span>`, 'export', 'settings-row')}<label class="settings-row file-label">Spielstand importieren <input id="import-file" type="file" accept=".json,application/json">${icon('plus')}</label>${button(`Neues Spiel <span>${icon('chevron')}</span>`, 'reset', 'settings-row danger')}</div><p class="sheet-note">Updates werden mit Internet beim Start automatisch gesucht. Neue Versionen installierst du per Knopfdruck; dein Spielstand bleibt erhalten.</p><p class="sheet-note">Alles bleibt auf diesem Gerät. Regelmäßig ein Backup exportieren: Das Löschen von Website-Daten entfernt auch den Spielstand.</p><p class="version">KAPITAL · v1.8.1 · deine Regeln, dein Kapital.</p>`);
   refreshUpdateControls();
 }
 function refreshUpdateControls() {
@@ -855,7 +890,8 @@ function commitStrategy(change, next) {
 }
 function errorText(error) { const field = document.activeElement?.closest('form')?.querySelector('.form-error') || $('#sheet .form-error'); if (field) { field.textContent = error.message; field.scrollIntoView({ block: 'nearest' }); } else toast(error.message); }
 
-document.addEventListener('click', event => {
+document.addEventListener('click', async event => {
+  if (synchronizing || startupFailed) return;
   const el = event.target.closest('[data-action]'); if (!el || el.disabled) return;
   const { action, owner, id, from, to } = el.dataset;
   try {
@@ -951,7 +987,11 @@ document.addEventListener('click', event => {
     else if (action === 'export-raw') { let raw; try { raw = localStorage.getItem(KEY); } catch {} download(raw || JSON.stringify(state), 'kapital-rettung.json'); }
     else if (action === 'reset') openSheet('Neu beginnen?', `<p class="sheet-note">Der aktuelle Spielstand wird ersetzt. Exportiere vorher ein Backup, wenn du ihn behalten möchtest.</p>${button('Backup exportieren', 'export', 'soft-button full')}${button('Spiel zurücksetzen', 'confirm-reset', 'primary-button destructive')}`);
     else if (action === 'confirm-reset') { state = createGame(); offline = null; storageError = false; marketOwner = portfolioOwner = 'private'; persist(); $('#sheet').close(); view = 'overview'; render(); toast('Dein neuer Anfang.'); }
-    else if (action === 'confirm-import') { state = validateSave(pendingImport); offline = catchUp(state); pendingImport = null; storageError = false; marketOwner = portfolioOwner = state.entities.holding.founded ? 'holding' : 'private'; persist(); $('#sheet').close(); view = 'overview'; render(); toast('Spielstand geladen.'); }
+    else if (action === 'confirm-import') {
+      const snapshot = validateSave(pendingImport);
+      $('#sheet').close(); view = 'overview';
+      if (await resumeGame(snapshot, true)) { pendingImport = null; toast('Spielstand geladen.'); }
+    }
     else if (action === 'update') installUpdate();
     else if (HELP[action]) openSheet(HELP[action][0], `<div class="prose">${HELP[action][1]}</div>`);
   } catch (e) { errorText(e); }
@@ -963,6 +1003,7 @@ function updateTransfer() {
   $('#net-transfer').textContent = eur((+$('#transfer-amount').value || 0) * (1 - tax));
 }
 document.addEventListener('input', event => {
+  if (synchronizing || startupFailed) return;
   const el = event.target;
   if (el.dataset.workFilter === 'query') { filterWorkdesk(el); return; }
   if (el.closest('#manager-rules')) refreshTariffPreview();
@@ -986,6 +1027,7 @@ document.addEventListener('input', event => {
   }
 });
 document.addEventListener('change', async event => {
+  if (synchronizing || startupFailed) return;
   const el = event.target;
   try {
     if (el.matches('select[data-work-filter]')) { filterWorkdesk(el); return; }
@@ -1008,6 +1050,7 @@ document.addEventListener('change', async event => {
 document.addEventListener('submit', event => {
   if (!['buy-form', 'transfer-form', 'life-form', 'personal-mode-form', 'delegation-form', 'product-form', 'funding-form', 'work-task-form', 'work-assign-form', 'campaign-form', 'supervisor-form', 'manager-policy-form', 'work-areas-form', 'team-member-form', 'work-investment-form', 'work-reinsurance-form', 'distribution-form'].includes(event.target.id)) return;
   event.preventDefault();
+  if (synchronizing || startupFailed) return;
   try {
     const owner = event.target.dataset.owner, id = +event.target.dataset.id;
     if (event.target.id === 'distribution-form') {
@@ -1104,7 +1147,8 @@ function queuePolicySave() {
   }, 300);
 }
 function liveUpdate() {
-  if (document.hidden) return;
+  if (document.hidden || synchronizing || startupFailed) return;
+  if (!state.paused && (Date.now() - state.lastSeen) * state.speed > 720 * HOUR_MS) { void resumeGame(); return; }
   const oldHour = state.hour;
   catchUp(state);
   if (state.hour !== oldHour) { liveRenderer.request(); refreshOperationsSheet(); }
@@ -1126,19 +1170,17 @@ function refreshOperationsSheet() {
 }
 let lastSave = Date.now();
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) { catchUp(state); save(); }
+  if (document.hidden) save();
   else {
-    const result = catchUp(state);
-    if (result.elapsed > 60000 && result.hours) offline = result;
-    save(); render();
+    if (!startupFailed) void resumeGame();
     void checkForUpdates();
   }
 });
-window.addEventListener('pagehide', () => { catchUp(state); save(); });
-window.addEventListener('pageshow', event => { if (event.persisted) { const r = catchUp(state); if (r.hours) offline = r; render(); void checkForUpdates(); } });
+window.addEventListener('pagehide', save);
+window.addEventListener('pageshow', event => { if (event.persisted) { if (!startupFailed) void resumeGame(); void checkForUpdates(); } });
 window.addEventListener('online', () => { void checkForUpdates({ force: true }); });
 window.addEventListener('offline', () => { updateStatus = 'offline'; refreshUpdateControls(); });
-render(); save();
+await resumeGame();
 // Safari's gesture events also fire on iOS versions that ignore viewport zoom limits.
 document.addEventListener('gesturestart', event => event.preventDefault(), { passive: false });
 document.addEventListener('gesturechange', event => event.preventDefault(), { passive: false });
