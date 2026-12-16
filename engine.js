@@ -1,7 +1,7 @@
 // Fictional economic model. Monetary values are EUR; rates are annual decimals.
 import * as Work from './operations.js';
-export { DEPARTMENTS, LEVELS, SKILLS, COURSES, workAreas, departmentFor, managerCapacity, reportingChain, officePayroll, campaignForecast, reinsuranceCover } from './operations.js';
-export const VERSION = 4;
+export { DEPARTMENTS, LEVELS, SKILLS, COURSES, workAreas, departmentFor, managerCapacity, reportingChain, officePayroll, campaignForecast, reinsuranceCover, effectivePremium } from './operations.js';
+export const VERSION = 5;
 export const HOUR_MS = 5000; // 720 game hours = one real hour.
 export const MAX_OFFLINE_MS = 7 * 86400000;
 export const OWNERS = ['private', 'holding', 'bank', 'insurance'];
@@ -29,6 +29,7 @@ const blankReport = () => Object.fromEntries(OWNERS.map(id => [id, { income: 0, 
 const careerState = jobIncome => ({ goal: 'home', lifestyle: 0, job: jobIncome === 0 ? 'independent' : 'full', jobEarned: 0, dividends: 0, incomeHistory: [], milestones: [] });
 const managementState = () => ({ team: [], arrears: 0, policy: { autoCredit: false, maxLoan: 10000, maxPd: .035, minCapital: .18, minLiquidity: 1.2, autoDividend: false } });
 const boardState = () => ({ applications: [], decisions: [], relationships: Object.fromEntries(BORROWERS.map(b => [b.id, 0])), rivals: [{ id: 'direkt', won: 0, rate: .066 }, { id: 'hanse', won: 0, rate: .079 }], product: null });
+const distributionState = () => Object.fromEntries(['bank', 'insurance', 'holding'].map(id => [id, { enabled: false, everyMonths: 1, mode: 'profit', value: 50, minCash: 0, minCapital: .18, minLiquidity: 1.2, minSolvency: 1.75, elapsed: 0, periodProfit: 0, lastPaid: 0, lastMonth: 0 }]));
 
 export function createGame(now = Date.now(), seed = 193781) {
   const s = {
@@ -40,7 +41,7 @@ export function createGame(now = Date.now(), seed = 193781) {
     salary: 0, jobIncome: 2400, report: blankReport(), lastReport: null, history: [{ month: 0, wealth: 25000 }],
     log: [{ hour: 0, text: 'Dein eigener Weg. 25.000 € Startkapital.', kind: 'good' }],
     achieved: [],
-    career: careerState(2400), management: managementState(), financing: { notes: [] }, board: boardState(), operations: Work.createOperations(seed),
+    career: careerState(2400), management: managementState(), financing: { notes: [] }, board: boardState(), operations: Work.createOperations(seed), distributions: distributionState(),
   };
   return s;
 }
@@ -200,6 +201,51 @@ export function transfer(s, from, to, amount) {
   add(s, from, 'tax', amount * taxRate);
   log(s, `${NAMES[from]} → ${NAMES[to]}: ${Math.round(amount).toLocaleString('de-DE')} €${taxRate ? ` · ${Math.round(taxRate * 100)} % Steuer` : ''}`);
   return amount * (1 - taxRate);
+}
+function validDistribution(rule) {
+  const number = (value, min, max) => Number.isFinite(value) && value >= min && value <= max;
+  return rule && typeof rule.enabled === 'boolean' && [1, 3, 12].includes(rule.everyMonths) && ['profit', 'cash', 'fixed'].includes(rule.mode) && number(rule.value, 0, rule.mode === 'fixed' ? 1e9 : 100) && number(rule.minCash, 0, 1e9) && number(rule.minCapital, .14, .5) && number(rule.minLiquidity, 1, 3) && number(rule.minSolvency, 1.5, 5) && Number.isInteger(rule.elapsed) && number(rule.elapsed, 0, rule.everyMonths - 1) && number(rule.periodProfit, -1e15, 1e15) && number(rule.lastPaid, 0, 1e15) && Number.isInteger(rule.lastMonth) && number(rule.lastMonth, 0, 1e9);
+}
+export function setDistributionPolicy(s, source, settings) {
+  if (!['bank', 'insurance', 'holding'].includes(source)) throw new Error('Ausschüttendes Unternehmen prüfen.');
+  const old = s.distributions[source];
+  const next = { ...old, ...settings, elapsed: 0, periodProfit: 0, lastPaid: old.lastPaid, lastMonth: old.lastMonth };
+  if (!validDistribution(next)) throw new Error('Ausschüttungsbetrag, Turnus und Unternehmenspuffer prüfen.');
+  s.distributions[source] = next;
+  if (source === 'bank') s.management.policy.autoDividend = false;
+  log(s, `${NAMES[source]}: Ausschüttungsplan ${next.enabled ? 'aktiviert' : 'deaktiviert'}${next.enabled ? ` · alle ${next.everyMonths} Monate` : ''}.`);
+}
+export function distributionStats(s, source) {
+  const rule = s.distributions[source];
+  let free = Math.max(0, Math.min(available(s, source), s.entities[source].cash - rule.minCash));
+  if (source === 'bank') {
+    const bank = bankStats(s);
+    const liquid = bank.liquidity * Math.max(1, s.bank.deposits * .2 + s.entities.bank.debt * .1);
+    free = Math.max(0, Math.min(free, bank.capital - bank.rwa * rule.minCapital, liquid - rule.minLiquidity * Math.max(1, s.bank.deposits * .2 + s.entities.bank.debt * .1)));
+  } else if (source === 'insurance') {
+    const insurance = insuranceStats(s);
+    free = Math.max(0, Math.min(free, insurance.capital - insurance.scr * rule.minSolvency));
+  }
+  return { free, tax: source === 'holding' ? .25 : .02, target: source === 'holding' ? 'private' : 'holding', remainingMonths: rule.everyMonths - rule.elapsed };
+}
+function distributeMonth(s) {
+  let received = 0;
+  for (const source of ['bank', 'insurance', 'holding']) {
+    const rule = s.distributions[source];
+    if (!rule.enabled || !s.entities[source].founded || s.entities[source].closed) continue;
+    rule.periodProfit += s.report[source].profit + (source === 'holding' ? received : 0);
+    rule.elapsed++;
+    if (rule.elapsed < rule.everyMonths) continue;
+    const stats = distributionStats(s, source);
+    const desired = rule.mode === 'fixed' ? rule.value : rule.mode === 'cash' ? stats.free * rule.value / 100 : Math.max(0, rule.periodProfit) * rule.value / 100;
+    const amount = Math.floor(Math.min(desired, stats.free));
+    rule.elapsed = 0; rule.periodProfit = 0; rule.lastPaid = amount; rule.lastMonth = Math.floor(s.hour / 720);
+    if (amount < 1) continue;
+    const net = transfer(s, source, stats.target, amount);
+    // Ordinary dividend tax belongs to this close, without taxing incoming group transfers twice.
+    s.report[source].profit -= amount - net; s.entities[source].totalProfit -= amount - net;
+    if (stats.target === 'holding') received += net;
+  }
 }
 export function setPolicy(s, entityId, key, value) {
   const limits = entityId === 'bank' ? { depositRate: [0, .08], spread: [.015, .1], risk: [0, 2], marketing: [0, 30000] } : { price: [.8, 1.6], reinsurance: [0, .9], marketing: [0, 30000], mix: [0, 2] };
@@ -481,7 +527,7 @@ function strategyMonth(s) {
       }
     }
   }
-  if (s.management.policy.autoDividend && executive(s, 'treasury')) {
+  if (s.management.policy.autoDividend && !s.distributions.bank.enabled && executive(s, 'treasury')) {
     const bank = bankStats(s), policy = s.management.policy;
     const cashBuffer = Math.max(s.bank.deposits * .2, policy.minLiquidity * (s.bank.deposits * .2 + s.entities.bank.debt * .1));
     const amount = Math.max(0, Math.min(s.lastReport.rows.bank.profit * .5, available(s, 'bank'), s.entities.bank.cash - cashBuffer, bank.capital - bank.rwa * policy.minCapital));
@@ -709,6 +755,7 @@ function monthEnd(s) {
     e.cash -= tax; r.tax += tax;
     r.profit = pretax - r.tax; e.totalProfit += r.profit;
   }
+  distributeMonth(s);
   resolveDistress(s);
   s.lastReport = { month: Math.floor(s.hour / 720), rows: structuredClone(s.report) };
   s.report = blankReport();
@@ -809,9 +856,8 @@ export function stressTest(s, severity = 1) {
   return { delta: wealth(t) - before, capital: Object.fromEntries(OWNERS.map(id => [id, equity(t, id)])), bank: bankStats(t), insurance: insuranceStats(t) };
 }
 export function validateSave(input) {
-  if (typeof input !== 'object' || !input || ![1, 2, 3, VERSION].includes(input.version)) throw new Error('Unbekannter Spielstand.');
+  if (typeof input !== 'object' || !input || ![1, 2, 3, 4, VERSION].includes(input.version)) throw new Error('Unbekannter Spielstand.');
   const s = structuredClone(input);
-  const migrated = s.version !== VERSION;
   if (s.version === 1) {
     s.version = 2; s.jobIncome = 0;
     for (const id of OWNERS) { if (!s.entities?.[id]) throw new Error('Spielstand ist beschädigt.'); s.entities[id].founded = true; }
@@ -821,7 +867,8 @@ export function validateSave(input) {
     // The existing month's income predates this feature; exclude it from independence evidence.
     s.career.jobEarned = Math.max(0, s.report?.private?.income || 0);
   }
-  if (s.version === 3) { s.version = VERSION; s.operations = Work.createOperations(s.seed); }
+  if (s.version === 3) { s.version = 4; s.operations = Work.createOperations(s.seed); }
+  if (s.version === 4) { s.version = VERSION; Work.migrateOperations(s); s.distributions = distributionState(); }
   const number = (v, min = -1e15, max = 1e15) => typeof v === 'number' && Number.isFinite(v) && v >= min && v <= max;
   const fail = () => { throw new Error('Spielstand ist beschädigt.'); };
   if (!number(s.hour, 0, 1e9) || !Number.isInteger(s.hour) || !number(s.seed, 0, 2 ** 32) || !number(s.serial, 1, 1e9) || !number(s.lastSeen, 0, 1e15) || ![1, 4, 12].includes(s.speed) || typeof s.paused !== 'boolean' || !number(s.remainder, 0, HOUR_MS) || !number(s.salary, 0, 10000) || !number(s.jobIncome, 0, 10000)) fail();
@@ -894,14 +941,15 @@ export function validateSave(input) {
     if (!number(s.lastReport?.month, 0)) fail();
     for (const id of OWNERS) for (const key of ['income', 'interest', 'costs', 'losses', 'tax', 'investment', 'profit']) if (!number(s.lastReport?.rows?.[id]?.[key])) fail();
   }
+  if (!s.distributions || !['bank', 'insurance', 'holding'].every(id => validDistribution(s.distributions[id]) && s.distributions[id].lastMonth <= Math.floor(s.hour / 720))) fail();
   if (input.version < 3 && s.entities.bank.founded && !s.entities.bank.closed) createApplication(s);
-  if (migrated) for (const owner of ['bank', 'insurance']) if (s.entities[owner].founded && !s.entities[owner].closed) Work.initialiseOffice(s, owner, true);
-  if (migrated) Work.syncBoard(s, workContext);
+  if (input.version < 4) for (const owner of ['bank', 'insurance']) if (s.entities[owner].founded && !s.entities[owner].closed) Work.initialiseOffice(s, owner, true);
+  if (input.version < 4) Work.syncBoard(s, workContext);
   Work.validateOperations(s, ids);
   return s;
 }
 
-const workContext = { available, bankStats, insuranceStats, quotes, buyAsset, applicationPreview, applicationAssessment, decideApplication, borrowerName: id => BORROWERS.find(b => b.id === id).name };
+const workContext = { available, bankStats, insuranceStats, quotes, buyAsset, sellAsset, assetValue, applicationPreview, applicationAssessment, decideApplication, borrowerName: id => BORROWERS.find(b => b.id === id).name };
 export const hireEmployee = (s, owner, id) => Work.hireEmployee(s, owner, id);
 export const dismissEmployee = (s, owner, id) => Work.dismissEmployee(s, owner, id);
 export const setSupervisor = (s, owner, id, parentId) => Work.setSupervisor(s, owner, id, parentId);
@@ -911,6 +959,7 @@ export const trainEmployee = (s, owner, id, courseId) => Work.trainEmployee(s, o
 export const setManagerPolicy = (s, owner, id, values) => Work.setManagerPolicy(s, owner, id, values);
 export const assignTask = (s, owner, taskId, staffId) => Work.assignTask(s, owner, taskId, staffId);
 export const takeTask = (s, owner, taskId) => Work.takeTask(s, owner, taskId);
+export const releaseTask = (s, owner, taskId) => Work.releaseTask(s, owner, taskId);
 export const planCampaign = (s, owner, fields) => Work.planCampaign(s, owner, fields);
 export const planInvestment = (s, owner, offerId, face) => Work.planInvestment(s, owner, offerId, face, workContext);
 export const planReinsurance = (s, owner, share) => Work.planReinsurance(s, owner, share);

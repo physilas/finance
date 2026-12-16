@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { resolve, extname, sep } from 'node:path';
-import { createGame, foundCompany, transfer, buyAsset } from '../engine.js';
+import { createGame, foundCompany, transfer, buyAsset, hireEmployee, setWorkAreas, setSupervisor, setManagerPolicy, decideTask, advanceHours } from '../engine.js';
 import { initialiseOffice } from '../operations.js';
 
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
@@ -197,6 +197,85 @@ try {
   assert.deepEqual(errors, []);
   await strategyContext.close();
   console.log('PASS: personal planning, home ownership, team and delegation, product design, reviewed credit approval, funding/repayment, persistence and crisis resolution; 21 mobile sheet layouts.');
+
+  const governance = createGame(); governance.entities.private.cash = 200000;
+  foundCompany(governance, 'holding'); transfer(governance, 'private', 'holding', 150000);
+  foundCompany(governance, 'insurance'); foundCompany(governance, 'bank'); transfer(governance, 'holding', 'insurance', 70000);
+  const org = governance.operations.companies.insurance;
+  function addStaff(rank) { const candidate = org.candidates.find(e => e.rank === rank); hireEmployee(governance, 'insurance', candidate.id); return org.staff.find(e => e.id === candidate.id); }
+  const clerk = addStaff('employee'), teamLead = addStaff('lead'), ceo = addStaff('director');
+  setWorkAreas(governance, 'insurance', clerk.id, ['contracts'], ''); setSupervisor(governance, 'insurance', clerk.id, teamLead.id); setSupervisor(governance, 'insurance', teamLead.id, ceo.id);
+  for (const e of [teamLead, ceo]) setManagerPolicy(governance, 'insurance', e.id, { mode: 'delegate', minSolvency: 1.75 });
+  const request = org.tasks.find(t => t.kind === 'prospect'); decideTask(governance, 'insurance', request.id, 'approve');
+  Object.assign(request, { risk: .95, maxPrice: 2, line: 0 }); governance.entities.insurance.cash = 8500;
+  advanceHours(governance, 60); governance.paused = true; governance.speed = 12;
+  assert.equal(request.status, 'review'); assert.ok(request.escalated);
+  const governanceContext = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  governanceContext.setDefaultTimeout(20000);
+  const controlPage = await governanceContext.newPage(); controlPage.on('pageerror', error => errors.push(error.message));
+  await controlPage.addInitScript(snapshot => { if (!localStorage.getItem('kapital-save-v1')) { snapshot.lastSeen = Date.now(); localStorage.setItem('kapital-save-v1', JSON.stringify(snapshot)); } }, governance);
+  await controlPage.goto(`http://127.0.0.1:${server.address().port}/`);
+  const controlSave = () => controlPage.evaluate(() => JSON.parse(localStorage.getItem('kapital-save-v1')));
+  const controlClose = () => controlPage.locator('dialog [data-action="close"]').click();
+  const governanceLayouts = async () => {
+    for (const width of [320, 390, 430]) {
+      await controlPage.setViewportSize({ width, height: 844 });
+      assert.ok(await controlPage.locator('dialog').evaluate(el => el.scrollWidth <= el.clientWidth));
+    }
+  };
+  await controlPage.locator('nav [data-view="insurance"]').click();
+  await controlPage.locator('main [data-action="workforce"]').click();
+  await controlPage.locator(`[data-action="work-person"][data-id="${ceo.id}"]`).click();
+  await controlPage.locator('[data-action="tariff-example"]').click();
+  assert.equal(await controlPage.locator('.tariff-rule').count(), 3);
+  assert.ok((await controlPage.locator('.tariff-effective').nth(1).textContent()).includes('115'));
+  await controlPage.locator('.tariff-rule').nth(1).locator('[data-rule-field="minSolvency"]').fill('180');
+  await controlPage.locator('#manager-investment').fill('15000');
+  await controlPage.locator('#ceo-claim-funding').check(); await controlPage.locator('#ceo-auto-reinvest').check();
+  await controlPage.locator('#ceo-sale-limit').fill('25000'); await controlPage.locator('#ceo-cash-reserve').fill('2000');
+  await governanceLayouts();
+  await controlPage.locator('#manager-policy-form button[type="submit"]').click();
+  let policy = (await controlSave()).operations.companies.insurance.staff.find(e => e.id === ceo.id).policy;
+  assert.equal(policy.underwritingRules[1].minSolvency, 1.8); assert.equal(policy.underwritingRules[2].price, 1.3);
+  assert.equal(policy.autoClaimFunding, true); assert.equal(policy.autoReinvest, true); assert.equal(policy.repeatInvestments, false);
+  assert.equal(policy.liquidityReserve, 2000); await controlClose();
+
+  await controlPage.locator('nav [data-view="holding"]').click();
+  await controlPage.locator('main [data-action="distributions"]').click();
+  await controlPage.locator('#distribution-enabled').check(); await controlPage.locator('#distribution-frequency').selectOption('3');
+  await controlPage.locator('#distribution-mode').selectOption('profit'); await controlPage.locator('#distribution-value').fill('40');
+  await controlPage.locator('#distribution-cash').fill('5000'); await controlPage.locator('#distribution-form button[type="submit"]').click();
+  assert.equal((await controlSave()).distributions.holding.everyMonths, 3);
+  await controlPage.locator('#distribution-source').selectOption('insurance');
+  await controlPage.locator('#distribution-enabled').check(); await controlPage.locator('#distribution-mode').selectOption('fixed');
+  await controlPage.locator('#distribution-value').fill('200'); await controlPage.locator('#distribution-solvency').fill('180');
+  await governanceLayouts(); await controlPage.locator('#distribution-form button[type="submit"]').click();
+  assert.equal((await controlSave()).distributions.insurance.value, 200); await controlClose();
+
+  await controlPage.locator('nav [data-view="insurance"]').click(); await controlPage.locator('main [data-action="workdesk"]').click();
+  await controlPage.locator(`[data-action="work-task"][data-id="${request.id}"]`).click();
+  await controlPage.locator('[data-action="work-take"]').click();
+  assert.equal((await controlSave()).operations.companies.insurance.tasks.find(t => t.id === request.id).ownerHeld, true);
+  await controlClose(); await controlPage.locator('nav [data-view="holding"]').click();
+  await controlPage.locator('main [data-action="transfer"][data-to="insurance"]').click();
+  await controlPage.locator('#transfer-amount').fill('5000'); await controlPage.locator('#transfer-form button[type="submit"]').click();
+  await controlPage.locator('.clock-bar [data-action="pause"]').click(); await controlPage.waitForTimeout(1300);
+  await controlPage.locator('.clock-bar [data-action="pause"]').click();
+  assert.equal((await controlSave()).operations.companies.insurance.contracts.length, 0);
+  await controlPage.locator('nav [data-view="insurance"]').click(); await controlPage.locator('main [data-action="workdesk"]').click();
+  await controlPage.locator(`[data-action="work-task"][data-id="${request.id}"]`).click();
+  await controlPage.locator('[data-action="work-release"]').click(); await controlClose();
+  await controlPage.locator('.clock-bar [data-action="pause"]').click();
+  await controlPage.locator('main [data-action="workdesk"]').click();
+  await controlPage.waitForFunction(id => !document.querySelector(`dialog [data-action="work-task"][data-id="${id}"]`), request.id, { timeout: 20000 });
+  await controlClose(); await controlPage.locator('.clock-bar [data-action="pause"]').click();
+  const completed = (await controlSave()).operations.companies.insurance.contracts.find(c => c.id === request.id);
+  assert.equal(completed.deductible, 500); assert.equal(completed.premium, 828);
+  await controlPage.reload();
+  policy = (await controlSave()).operations.companies.insurance.staff.find(e => e.id === ceo.id).policy;
+  assert.equal(policy.underwritingRules.length, 3); assert.equal((await controlSave()).distributions.holding.value, 40);
+  assert.deepEqual(errors, []); await governanceContext.close();
+  console.log('PASS: editable tariff tiers and effective premiums, profile solvency, CEO liquidity policy, recurring payout plans, explicit owner custody and automatic resumption after release, persistence and mobile governance layouts.');
 } finally {
   if (browser) await browser.close();
   await new Promise(resolve => server.close(resolve));
