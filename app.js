@@ -309,13 +309,22 @@ function refreshLiveSections() {
   if (report && +report.dataset.month !== (state.lastReport?.month || 0)) { report.outerHTML = reportBlock(report.dataset.owner); rebound = true; }
   if (rebound) liveText = bindLiveText($('#main'));
 }
-function openSheet(title, body, cls = '') {
+const sheetScrollPositions = new Map();
+function openSheet(title, body, cls = '', screenKey = title) {
   const sheet = $('#sheet');
+  if (sheet.open) sheetScrollPositions.set(sheet.dataset.screenKey, sheet.scrollTop);
+  else sheetScrollPositions.clear();
+  const scroll = sheetScrollPositions.get(screenKey) ?? 0;
+  sheet.dataset.screenKey = screenKey;
   sheet.dataset.workScreen = '';
   sheet.className = cls;
   sheet.innerHTML = `<div class="sheet-handle"></div><div class="sheet-heading"><h2 id="sheet-title">${title}</h2>${button(icon('close'), 'close', 'icon-button', 'aria-label="Schließen"')}</div><div class="sheet-body">${body}</div>`;
   if (!sheet.open) sheet.showModal();
-  sheet.scrollTop = 0;
+  sheet.scrollTop = scroll;
+  // Some screens fill their lists and previews after opening the sheet.
+  queueMicrotask(() => {
+    if (sheet.open && sheet.dataset.screenKey === screenKey) sheet.scrollTop = scroll;
+  });
 }
 function transferSheet(from = 'holding', to = 'bank') {
   const paths = { private: ['holding'], holding: ['bank', 'insurance', 'private'], bank: ['holding'], insurance: ['holding'] };
@@ -352,7 +361,7 @@ function reportSheet(owner = 'holding') {
   openSheet(`${NAMES[owner]} · Abschluss`, `<p class="sheet-note">${state.lastReport ? `Letzter abgeschlossener Monat: ${state.lastReport.month}` : 'Laufender Monat · Steuern werden zum Monatsende gebucht.'}</p><div class="panel">${row('Erträge', eur(r.income))}${row('Realisierte Kursgewinne', signed(r.investment))}${row('Zinsaufwand', '−' + eur(r.interest))}${row('Betrieb & Gebühren', '−' + eur(r.costs))}${row('Schäden & Ausfälle', '−' + eur(r.losses))}${row('Steuern', '−' + eur(r.tax))}${row('Ergebnis', signed(profit), tone(profit))}</div><p class="sheet-note">Marktwertänderungen offener Anlagen verändern das Eigenkapital, aber nicht das Betriebsergebnis. Kreditrückzahlungen, Einlagen und Reservenauszahlungen sind keine Erträge oder neuen Kosten.</p>`);
 }
 function settingsSheet() {
-  openSheet('Dein Spiel', `<div class="settings-status"><span class="status-dot ${offlineReady ? '' : 'paused'}"></span><span id="offline-status">${offlineReady ? 'Offline bereit' : 'Offline-Cache wird vorbereitet …'}</span></div><div class="panel">${button('Nach Updates suchen', 'update', 'settings-row', 'id="update-button"')}${button(`Speicherstände <span>3 Plätze ${icon('chevron')}</span>`, 'slots', 'settings-row')}${button(`Spieltempo <span>${state.speed}× ${icon('chevron')}</span>`, 'time', 'settings-row')}${button(`Anleitung <span>${icon('chevron')}</span>`, 'guide', 'settings-row')}${button(`Simulation & Formeln <span>${icon('chevron')}</span>`, 'model', 'settings-row')}${button(`Spielstand exportieren <span>${icon('download')}</span>`, 'export', 'settings-row')}<label class="settings-row file-label">Spielstand importieren <input id="import-file" type="file" accept=".json,application/json">${icon('plus')}</label>${button(`Neues Spiel <span>${icon('chevron')}</span>`, 'reset', 'settings-row danger')}</div><p class="sheet-note">Updates werden mit Internet beim Start automatisch gesucht. Neue Versionen installierst du per Knopfdruck; dein Spielstand bleibt erhalten.</p><p class="sheet-note">Alles bleibt auf diesem Gerät. Regelmäßig ein Backup exportieren: Das Löschen von Website-Daten entfernt auch den Spielstand.</p><p class="version">KAPITAL · v1.7.2 · deine Regeln, dein Kapital.</p>`);
+  openSheet('Dein Spiel', `<div class="settings-status"><span class="status-dot ${offlineReady ? '' : 'paused'}"></span><span id="offline-status">${offlineReady ? 'Offline bereit' : 'Offline-Cache wird vorbereitet …'}</span></div><div class="panel">${button('Nach Updates suchen', 'update', 'settings-row', 'id="update-button"')}${button(`Speicherstände <span>3 Plätze ${icon('chevron')}</span>`, 'slots', 'settings-row')}${button(`Spieltempo <span>${state.speed}× ${icon('chevron')}</span>`, 'time', 'settings-row')}${button(`Anleitung <span>${icon('chevron')}</span>`, 'guide', 'settings-row')}${button(`Simulation & Formeln <span>${icon('chevron')}</span>`, 'model', 'settings-row')}${button(`Spielstand exportieren <span>${icon('download')}</span>`, 'export', 'settings-row')}<label class="settings-row file-label">Spielstand importieren <input id="import-file" type="file" accept=".json,application/json">${icon('plus')}</label>${button(`Neues Spiel <span>${icon('chevron')}</span>`, 'reset', 'settings-row danger')}</div><p class="sheet-note">Updates werden mit Internet beim Start automatisch gesucht. Neue Versionen installierst du per Knopfdruck; dein Spielstand bleibt erhalten.</p><p class="sheet-note">Alles bleibt auf diesem Gerät. Regelmäßig ein Backup exportieren: Das Löschen von Website-Daten entfernt auch den Spielstand.</p><p class="version">KAPITAL · v1.7.3 · deine Regeln, dein Kapital.</p>`);
   refreshUpdateControls();
 }
 function refreshUpdateControls() {
@@ -509,6 +518,7 @@ function workdeskSheet(owner) {
   refreshWorkdeskTasks(owner);
 }
 function refreshWorkdeskTasks(owner) {
+  const scroll = $('#sheet').scrollTop;
   const c = state.operations.companies[owner], filters = workdeskFilters[owner];
   const query = filters.query.trim().toLocaleLowerCase('de-DE');
   const tasks = c.tasks.filter(task => (filters.kind === 'all' || task.kind === filters.kind) && (filters.status === 'all' || workTaskStatus(task) === filters.status) && (!query || `${task.name} ${taskNames[task.kind]} ${owner === 'insurance' ? insuranceTaskProfile(task) : ''}`.toLocaleLowerCase('de-DE').includes(query)));
@@ -523,6 +533,7 @@ function refreshWorkdeskTasks(owner) {
   }).join('') : `<div class="empty small">${c.tasks.length ? 'Keine Vorgänge passen zu deinen Filtern.' : 'Alles erledigt. Neue Anfragen treffen mit der Zeit und durch gestartete Kampagnen ein.'}</div>`;
   $('#workdesk-history').innerHTML = c.history.length ? `${section('Was dein Unternehmen erledigt hat')}<div class="strategy-list">${c.history.slice(0, 8).map(h => `<article class="strategy-detail"><p>${esc(h.text)}</p><small>${dateLabel(h.hour)}</small></article>`).join('')}</div>` : '';
   $('#sheet').dataset.workKey = c.tasks.map(workTaskKey).join('|');
+  $('#sheet').scrollTop = scroll;
 }
 function filterWorkdesk(el) {
   const owner = el.closest('#workdesk-filters').dataset.owner;
@@ -604,7 +615,7 @@ function employeeSheet(owner, id) {
       <p class="sheet-note">Eine Führungskraft ersetzt keine Sachbearbeiter: Sie braucht zugeordnete Mitarbeiter. Oberhalb deiner Grenzen werden Fälle zu dir eskaliert. Du kannst einzelne Vorgänge jederzeit zur Chefsache machen.</p>${formError}<button class="primary-button" type="submit">Führungsauftrag speichern</button></form>` : ''}
     ${section('Fortbilden und entwickeln')}${e.training ? `<p class="warning">${COURSES[e.training.courseId].name} · noch ${Math.ceil(e.training.remaining)} Spielstunden. Währenddessen ruhen eigene Aufgaben und die von dieser Führungskraft betreute Arbeit.</p>` : `<div class="strategy-list">${Object.entries(COURSES).map(([key, course]) => `<article class="strategy-detail"><h3>${course.name}</h3><p>${eur(course.cost)} · ${course.hours} Spielstunden · bis zu +${course.gain} ${SKILLS[key]}<br>Danach dauerhaft +${Math.round(course.raise * 100)} % Gehalt.</p>${button('Fortbildung beginnen', 'work-train', 'soft-button full', `data-owner="${owner}" data-id="${id}" data-course="${key}" ${e.skills[key] >= 100 || available(state, owner) < course.cost ? 'disabled' : ''}`)}</article>`).join('')}</div>`}
     ${e.rank !== 'director' ? `<p class="sheet-note">Beförderung zur ${e.rank === 'employee' ? 'Teamleitung: mindestens 35 Führungspunkte, Gehalt +65 %' : 'Geschäftsleitung: mindestens 65 Führungspunkte, Gehalt +80 %'}. Drei neue Monatsgehälter müssen bereitliegen. Eine Beförderung beendet eigene Sachbearbeitung und setzt die Berichtslinie zurück auf dich.</p>${button('Diese Person befördern', 'work-promote', 'soft-button full', `data-owner="${owner}" data-id="${id}" ${e.training || e.skills.leadership < (e.rank === 'employee' ? 35 : 65) ? 'disabled' : ''}`)}` : ''}
-    ${button('Beschäftigung beenden', 'work-dismiss', 'soft-button full danger', `data-owner="${owner}" data-id="${id}"`)}${button('Zurück zur Organisation', 'workforce', 'text-button full', `data-owner="${owner}"`)}`);
+    ${button('Beschäftigung beenden', 'work-dismiss', 'soft-button full danger', `data-owner="${owner}" data-id="${id}"`)}${button('Zurück zur Organisation', 'workforce', 'text-button full', `data-owner="${owner}"`)}`, '', `employee:${owner}:${id}`);
   refreshTariffPreview();
 }
 function workTaskSheet(owner, id) {
@@ -625,7 +636,7 @@ function workTaskSheet(owner, id) {
       <div class="panel" id="work-quote-preview"></div>${formError}<button class="primary-button" type="submit">${{ campaign: 'Kampagne jetzt starten und bezahlen', renewal: 'Vertrag zu diesen Konditionen verlängern', prospect: 'Kundenkontakt übernehmen', claim_review: 'Schaden prüfen und Auszahlung freigeben', claim_pay: 'Reservierten Schaden auszahlen', investment: 'Investment ausführen', asset_sale: 'Anlage jetzt verkaufen', reinsurance: 'Rückversicherungsvertrag abschließen', support: 'Kundenanliegen bearbeiten' }[task.kind] || 'Vertrag abschließen'}</button></form>
       ${free.length ? `${section('Einen Mitarbeiter beauftragen')}<form id="work-assign-form" class="strategy-form" data-owner="${owner}" data-id="${id}"><label for="work-assignee">Freie Mitarbeiter ohne Teamleitung<select id="work-assignee">${options(free.map(e => [e.id, `${e.name} · ${abilityText(assessEmployee(state, owner, e).knowledge[departmentFor(task)])} Bereichswissen`]), free[0].id)}</select></label>${formError}<button class="soft-button full" type="submit">Zur Bearbeitung zuweisen</button></form>` : '<p class="sheet-note">Mitarbeiter mit Teamleitung erhalten ihre Aufträge über die Organisation. Freie Mitarbeiter ohne Teamleitung kannst du hier einzeln beauftragen.</p>'}
       ${button(task.kind === 'campaign' ? 'Kampagnenplan verwerfen' : task.kind === 'renewal' ? 'Vertrag auslaufen lassen' : task.kind === 'claim_review' ? 'Unterlagen nachfordern' : task.kind === 'claim_pay' ? 'Auszahlung zurückstellen' : 'Anfrage ablehnen', 'work-reject', 'soft-button full danger', `data-owner="${owner}" data-id="${id}"`)}`}
-    ${button('Zurück zum Schreibtisch', 'workdesk', 'text-button full', `data-owner="${owner}"`)}`);
+    ${button('Zurück zum Schreibtisch', 'workdesk', 'text-button full', `data-owner="${owner}"`)}`, '', `task:${owner}:${id}`);
   $('#sheet').dataset.workScreen = 'task'; $('#sheet').dataset.workOwner = owner; $('#sheet').dataset.workId = id; $('#sheet').dataset.workKey = workTaskKey(task);
   refreshWorkPreview();
 }
@@ -833,7 +844,7 @@ document.addEventListener('click', event => {
     else if (action === 'work-train') commitStrategy(() => trainEmployee(state, owner, +id, el.dataset.course), () => employeeSheet(owner, +id));
     else if (action === 'work-take') commitStrategy(() => takeTask(state, owner, +id), () => workTaskSheet(owner, +id));
     else if (action === 'work-release') commitStrategy(() => releaseTask(state, owner, +id), () => workTaskSheet(owner, +id));
-    else if (action === 'work-reject') commitStrategy(() => decideTask(state, owner, +id, 'reject'), () => workdeskSheet(owner));
+    else if (action === 'work-reject') commitStrategy(() => decideTask(state, owner, +id, 'reject'), () => $('#sheet').dataset.workScreen === 'desk' && $('#sheet').dataset.workOwner === owner ? refreshWorkdeskTasks(owner) : workdeskSheet(owner));
     else if (action === 'work-renew') { let taskId; commitStrategy(() => { taskId = requestRenewal(state, owner, +id); }, () => workTaskSheet(owner, taskId)); }
     else if (action === 'team') teamSheet();
     else if (action === 'funding') fundingSheet();
@@ -1040,9 +1051,7 @@ function refreshOperationsSheet() {
   const current = c.tasks.find(t => t.id === +sheet.dataset.workId);
   const key = sheet.dataset.workScreen === 'desk' ? c.tasks.map(workTaskKey).join('|') : current ? workTaskKey(current) : 'done';
   if (key !== sheet.dataset.workKey) {
-    const scroll = sheet.scrollTop;
     if (sheet.dataset.workScreen === 'desk') refreshWorkdeskTasks(owner); else workTaskSheet(owner, +sheet.dataset.workId);
-    sheet.scrollTop = scroll;
   }
 }
 let lastSave = Date.now();

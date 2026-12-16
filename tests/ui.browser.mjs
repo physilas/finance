@@ -6,6 +6,11 @@ import { createGame, foundCompany, transfer, buyAsset, hireEmployee, setWorkArea
 import { initialiseOffice } from '../operations.js';
 
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
+const sheetScroll = page => page.locator('dialog').evaluate(el => el.scrollTop);
+async function assertSheetScroll(page, expected, message) {
+  const { top, max } = await page.locator('dialog').evaluate(el => ({ top: el.scrollTop, max: el.scrollHeight - el.clientHeight }));
+  assert.ok(Math.abs(top - Math.min(expected, max)) <= 2, `${message}: expected ${Math.min(expected, max)}, got ${top}`);
+}
 const root = resolve(import.meta.dirname, '..');
 const server = http.createServer(async (req, res) => {
   try {
@@ -251,7 +256,11 @@ try {
   await controlPage.locator('#ceo-claim-funding').check(); await controlPage.locator('#ceo-auto-reinvest').check();
   await controlPage.locator('#ceo-sale-limit').fill('25000'); await controlPage.locator('#ceo-cash-reserve').fill('2000');
   await governanceLayouts();
+  await controlPage.locator('#manager-policy-form button[type="submit"]').scrollIntoViewIfNeeded();
+  const policyScroll = await sheetScroll(controlPage); assert.ok(policyScroll > 300);
   await controlPage.locator('#manager-policy-form button[type="submit"]').click();
+  assert.equal(await controlPage.locator('#sheet-title').textContent(), ceo.name);
+  await assertSheetScroll(controlPage, policyScroll, 'Saving a management policy retains the position in the employee screen');
   let policy = (await controlSave()).operations.companies.insurance.staff.find(e => e.id === ceo.id).policy;
   assert.equal(policy.underwritingRules[1].minSolvency, 1.8); assert.equal(policy.underwritingRules[2].price, 1.3);
   assert.equal(policy.autoClaimFunding, true); assert.equal(policy.autoReinvest, true); assert.equal(policy.repeatInvestments, false);
@@ -330,8 +339,12 @@ try {
     await personnelPage.setViewportSize({ width: 390, height: 844 });
     await applicantCard.screenshot({ path: process.env.PERSONNEL_SCREENSHOT });
   }
+  await applicantCard.locator('[data-action="work-hire"]').scrollIntoViewIfNeeded();
+  const hiringScroll = await sheetScroll(personnelPage); assert.ok(hiringScroll > 300);
   await applicantCard.locator('[data-action="work-hire"]').click();
+  await assertSheetScroll(personnelPage, hiringScroll, 'Hiring retains the position in the personnel list');
   await personnelPage.locator(`[data-action="work-person"][data-id="${applicant.id}"]`).click();
+  await assertSheetScroll(personnelPage, 0, 'Opening a new employee starts at the top of its own screen');
   assert.deepEqual(await shownAbilities(personnelPage.locator('dialog')), firstImpression);
   assert.equal(await personnelPage.locator('.career-history').textContent(), career);
   await personnelLayouts(); await personnelClose();
@@ -403,10 +416,14 @@ try {
     await deskPage.locator('#work-filter-status').selectOption('all');
     await deskPage.locator('#work-filter-kind').selectOption('policy'); assert.equal(await cards.count(), 4);
     await deskPage.locator('#work-filter-query').fill('  ÄNNE  '); assert.equal(await cards.count(), 1);
+    await card(pending.id).locator('[data-action="work-task"]').scrollIntoViewIfNeeded();
+    const deskScroll = await sheetScroll(deskPage); assert.ok(deskScroll > 200);
     await card(pending.id).locator('[data-action="work-task"]').click();
+    await assertSheetScroll(deskPage, 0, 'A new task opens at its own start');
     assert.equal(await deskPage.locator('#sheet-title').textContent(), pending.name);
     assert.match(await deskPage.locator('.sheet-body > .sheet-note').first().textContent(), /137\s*% des Durchschnitts/);
     await deskPage.locator('dialog [data-action="workdesk"]').click();
+    await assertSheetScroll(deskPage, deskScroll, 'Returning from a task restores the desk position after its list is filled');
     assert.equal(await deskPage.locator('#work-filter-query').inputValue(), '  ÄNNE  ');
     assert.equal(await deskPage.locator('#work-filter-kind').inputValue(), 'policy');
     await deskPage.locator('#work-filter-query').fill('niemand'); assert.equal(await cards.count(), 0);
@@ -430,7 +447,12 @@ try {
     assert.equal(await deskPage.locator('#work-filter-kind').inputValue(), 'policy');
     assert.equal(await deskPage.locator('#work-filter-query').inputValue(), '  ÄNNE  ');
     const beforeReject = await deskSave();
+    await card(pending.id).locator('[data-action="work-reject"]').scrollIntoViewIfNeeded();
+    const rejectionScroll = await sheetScroll(deskPage); assert.ok(rejectionScroll > 200);
+    await deskPage.evaluate(() => { window.deskFilters = document.querySelector('#workdesk-filters'); });
     await card(pending.id).locator('[data-action="work-reject"]').click();
+    await assertSheetScroll(deskPage, rejectionScroll, 'Direct rejection retains the current desk position');
+    assert.ok(await deskPage.evaluate(() => deskFilters === document.querySelector('#workdesk-filters') && deskFilters.isConnected));
     const afterReject = await deskSave();
     assert.equal(afterReject.operations.companies.insurance.tasks.some(t => t.id === pending.id), false);
     assert.equal(afterReject.operations.companies.insurance.tasks.length, company.tasks.length - 1);
@@ -457,7 +479,7 @@ try {
     await deskPage.locator('#work-filter-status').selectOption('escalated'); assert.equal(await cards.count(), 1);
     assert.equal(await card(working.id).locator('[data-action="work-reject"]').isEnabled(), true);
     assert.deepEqual(errors, []); await deskContext.close();
-    console.log('PASS: combined workdesk filters and search, per-company navigation, customer risk in previews, safe direct rejections and renewals, mobile layouts and live filtering without losing focus.');
+    console.log('PASS: combined workdesk filters and search, per-company navigation, customer risk in previews, direct rejections and renewals, retained scroll positions after actions and navigation, mobile layouts and live filtering without losing focus.');
   }
 } finally {
   if (browser) await browser.close();
