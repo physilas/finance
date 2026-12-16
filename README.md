@@ -112,6 +112,10 @@ Rückversicherungsaufträge stehen auf dem Schreibtisch an erster Stelle und wer
 
 Ist kein geeigneter Mitarbeiter frei, unterbricht ein dem Führungsteam zugeordneter Mitarbeiter eine andere Aufgabe für die Rückversicherung. Restarbeit und Qualität bleiben beim Pausieren, Speichern und Fortsetzen erhalten. Freie geeignete Mitarbeiter werden bevorzugt, bevor laufende Arbeit pausiert wird. Fachliche Zuständigkeiten, Führungsaufträge und ausdrücklich als Chefsache reservierte Vorgänge bleiben berücksichtigt. Auch mit automatischer Priorität braucht der Abschluss einen passenden Mitarbeiter und die erforderlichen Entscheidungsrechte.
 
+## Einzelverträge ohne Mengenlimit (v1.9.2)
+
+Bank und Versicherung können mehr als 500 aktive Einzelverträge abschließen. Auch größere Bestände werden vollständig gespeichert, beim Laden geprüft und laufend abgerechnet. Bereits vorbereitete Anträge können ohne erneute Bearbeitung fortgesetzt werden, sobald die übrigen Entscheidungs-, Kapital- und Liquiditätsregeln erfüllt sind. Die Vertragsansicht zeigt weiterhin die ersten 60 Verträge und die Gesamtzahl des Bestands.
+
 ## Tempo
 
 Standard: 5 echte Sekunden = 1 Spielstunde, 1 echte Stunde = 1 Spielmonat. 8 Stunden Abwesenheit ergeben 8 Spielmonate. Einstellbar auf 4×, 12× und 60×. Bei 60× entspricht eine echte Minute einem Spielmonat. Pause stoppt auch Offline-Fortschritt.

@@ -1,5 +1,5 @@
 const PREFIX = `kapital-${self.registration.scope}-`;
-const CACHE = PREFIX + 'v18';
+const CACHE = PREFIX + 'v19';
 const FILES = ['./', './index.html', './style.css', './startup.js', './app.js', './engine.js', './personal.js', './operations.js', './ui.js', './manifest.webmanifest', './icons/icon.svg', './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png'];
 const appRequests = () => FILES.map(file => new Request(new URL(file, self.registration.scope), { cache: 'reload' }));
 self.addEventListener('install', event => {

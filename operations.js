@@ -459,7 +459,6 @@ export function taskPreview(s, owner, id, values = {}, context) {
     try { context.buyAsset(copy, owner, task.offerId, task.face); if (owner === 'bank') result.capitalRatio = context.bankStats(copy).capitalRatio; else result.solvency = context.insuranceStats(copy).solvency; } catch (error) { result.blocked = error.message; }
     return result;
   }
-  if (c.contracts.filter(t => t.status === 'active').length >= 500 && !task.contractId) result.blocked = '500 aktive Einzelverträge erreicht.';
   if (task.kind === 'policy' || task.kind === 'renewal') {
     const price = values.price ?? task.price, deductible = values.deductible ?? 0;
     if (!Number.isFinite(price) || price < .8 || price > 1.6 || ![0, 500].includes(deductible)) throw new Error('Prämienfaktor zwischen 80 und 160 % und Selbstbehalt 0 oder 500 € wählen.');
@@ -701,7 +700,7 @@ export function validateOperations(s, sharedIds) {
   if (!o || o.version !== 4 || !number(o.seed, 0, 2 ** 32 - 1) || !o.companies) fail();
   for (const owner of OWNERS) {
     const c = o.companies[owner], allowed = workAreas(owner);
-    if (!c || typeof c.manual !== 'boolean' || !number(c.reputation, 0, 1) || !number(c.leads, 0, 40.01) || !number(c.arrears) || c.arrears > s.entities[owner].debt + .1 || !number(c.unprocessedClaims) || !Array.isArray(c.claims) || c.claims.length > 300 || !Array.isArray(c.staff) || c.staff.length > 60 || !Array.isArray(c.candidates) || c.candidates.length > 6 || !Array.isArray(c.tasks) || c.tasks.length > DESK_LIMIT + 1 || !Array.isArray(c.contracts) || c.contracts.length > 600 || !Array.isArray(c.campaigns) || c.campaigns.length > 12 || !Array.isArray(c.history) || c.history.length > 30 || !c.history.every(h => number(h.hour, 0, s.hour) && text(h.text, 400))) fail();
+    if (!c || typeof c.manual !== 'boolean' || !number(c.reputation, 0, 1) || !number(c.leads, 0, 40.01) || !number(c.arrears) || c.arrears > s.entities[owner].debt + .1 || !number(c.unprocessedClaims) || !Array.isArray(c.claims) || c.claims.length > 300 || !Array.isArray(c.staff) || c.staff.length > 60 || !Array.isArray(c.candidates) || c.candidates.length > 6 || !Array.isArray(c.tasks) || c.tasks.length > DESK_LIMIT + 1 || !Array.isArray(c.contracts) || !Array.isArray(c.campaigns) || c.campaigns.length > 12 || !Array.isArray(c.history) || c.history.length > 30 || !c.history.every(h => number(h.hour, 0, s.hour) && text(h.text, 400))) fail();
     const reinsuranceTasks = c.tasks.filter(task => task.kind === 'reinsurance').length;
     if (reinsuranceTasks > 1 || c.tasks.length > DESK_LIMIT && (owner !== 'insurance' || reinsuranceTasks !== 1)) fail();
     if (c.reinsurance !== null && (owner !== 'insurance' || !number(c.reinsurance?.share, 0, .9) || !number(c.reinsurance.expires, 0, s.hour + YEAR) || !number(c.reinsurance.loading, 1, 2))) fail();
